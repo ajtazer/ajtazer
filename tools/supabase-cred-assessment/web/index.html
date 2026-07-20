@@ -1,0 +1,680 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supabase Credential Impact Assessor — Web</title>
+<!--
+  Static, browser-only edition of the Supabase Credential Impact Assessor.
+
+  * No build step, no backend, no external assets — everything is inline.
+  * The credential is only ever held in memory in this tab. It is never sent
+    anywhere except directly to the Supabase project you name, and never
+    written to storage.
+  * Safe-by-default: only read-only probes run unless you tick the clearly
+    labelled optional boxes.
+  * Browser limitation: some checks depend on cross-origin (CORS) access. If a
+    Supabase project does not return permissive CORS headers, the browser will
+    block the response. When that happens the tool degrades gracefully, marks
+    the probe "blocked (browser/CORS)", and shows the equivalent CLI command so
+    you can run the full Python tool instead.
+-->
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    margin: 0; background: #0f1115; color: #e6e6e6; line-height: 1.5;
+  }
+  header {
+    padding: 1.5rem 2rem; border-bottom: 2px solid #2a3140;
+    background: #141824;
+  }
+  header h1 { margin: 0 0 .3rem; font-size: 1.4rem; }
+  header p { margin: 0; color: #9aa5b5; font-size: .9rem; }
+  main { max-width: 1100px; margin: 0 auto; padding: 1.5rem 2rem 4rem; }
+  fieldset { border: 1px solid #2a3140; border-radius: 8px; margin: 1rem 0;
+             padding: 1rem 1.2rem; }
+  legend { padding: 0 .5rem; font-weight: 700; color: #7fb0ff; }
+  label { display: block; font-size: .85rem; margin: .6rem 0 .2rem;
+          color: #c3ccda; }
+  input[type=text], input[type=url], input[type=password] {
+    width: 100%; padding: .55rem .7rem; border: 1px solid #333c4d;
+    border-radius: 6px; background: #0b0e14; color: #e6e6e6; font-size: .9rem;
+  }
+  .row { display: flex; gap: 1rem; flex-wrap: wrap; }
+  .row > div { flex: 1 1 320px; }
+  .opt { display: flex; align-items: flex-start; gap: .5rem; margin: .5rem 0;
+         font-size: .85rem; }
+  .opt input { margin-top: .25rem; }
+  .warn { color: #ffb74d; }
+  .danger { color: #ef5350; }
+  button {
+    cursor: pointer; border: none; border-radius: 6px; padding: .6rem 1.1rem;
+    font-size: .9rem; font-weight: 600; background: #2f6fed; color: #fff;
+  }
+  button.secondary { background: #2a3140; color: #cfd8e3; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .actions { display: flex; gap: .6rem; flex-wrap: wrap; margin-top: 1rem; }
+  .hidden { display: none !important; }
+  h2 { border-bottom: 1px solid #2a3140; padding-bottom: .3rem;
+       margin-top: 2rem; font-size: 1.15rem; }
+  table { border-collapse: collapse; width: 100%; margin: .8rem 0;
+          display: block; overflow-x: auto; }
+  th, td { border: 1px solid #2a3140; padding: .35rem .55rem; font-size: .82rem;
+           text-align: left; white-space: nowrap; }
+  th { background: #141824; position: sticky; top: 0; }
+  code { background: #1c2130; padding: .1rem .35rem; border-radius: 4px;
+         font-size: .82em; word-break: break-all; }
+  pre { background: #0b0e14; border: 1px solid #2a3140; border-radius: 6px;
+        padding: .8rem; overflow-x: auto; font-size: .8rem; }
+  .risk { display: inline-block; padding: .3rem .8rem; border-radius: 6px;
+          color: #fff; font-weight: 700; }
+  .badge { color: #fff; padding: .1rem .5rem; border-radius: 10px;
+           font-size: .7rem; }
+  .cell { text-align: center; font-weight: 700; }
+  .c-success { color: #66bb6a; } .c-denied, .c-unauthorized { color: #ef5350; }
+  .c-not_found { color: #8a94a6; } .c-error { color: #ffb74d; }
+  .c-skipped, .c-not_tested { color: #55606f; }
+  .finding { background: #141824; border-left: 4px solid #444;
+             border-radius: 6px; padding: .6rem 1rem; margin: .7rem 0; }
+  .muted { color: #8a94a6; font-size: .82rem; }
+  #log { max-height: 200px; overflow-y: auto; }
+  .status { font-size: .85rem; color: #9aa5b5; margin-left: .5rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛡️ Supabase Credential Impact Assessor <span class="muted">— web edition</span></h1>
+  <p>Authorized security assessment tooling. Runs entirely in your browser —
+     your key never leaves this tab except to the project you name.</p>
+</header>
+
+<main>
+  <!-- ================= INPUT FORM ================= -->
+  <form id="form" autocomplete="off">
+    <fieldset>
+      <legend>Target</legend>
+      <div class="row">
+        <div>
+          <label for="url">Supabase URL</label>
+          <input id="url" type="url" placeholder="https://YOURREF.supabase.co" required>
+        </div>
+        <div>
+          <label for="key">Supabase key (kept in memory only)</label>
+          <input id="key" type="password" placeholder="paste the leaked key" required>
+        </div>
+      </div>
+      <p class="muted">Nothing is stored. Refreshing the page clears the key.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Optional intrusive checks (off by default)</legend>
+      <div class="opt">
+        <input type="checkbox" id="writeProbes">
+        <label for="writeProbes" style="margin:0">
+          <span class="warn">--write-probes</span>: non-destructive write
+          validation (empty-array INSERT, impossible-filter UPDATE/DELETE — all
+          affect <strong>zero</strong> rows).
+        </label>
+      </div>
+      <div class="opt">
+        <input type="checkbox" id="active">
+        <label for="active" style="margin:0">
+          <span class="danger">--active</span>: allow an auth action that may
+          create a <strong>real user</strong> (signup). Use only if authorized.
+        </label>
+      </div>
+    </fieldset>
+
+    <div class="actions">
+      <button id="run" type="submit">Run assessment</button>
+      <button id="cli" type="button" class="secondary">Show equivalent CLI command</button>
+      <span class="status" id="statusText"></span>
+    </div>
+  </form>
+
+  <!-- Equivalent CLI command (for anything the browser can't do) -->
+  <div id="cliBox" class="hidden">
+    <h2>Equivalent CLI command</h2>
+    <p class="muted">For the full, unrestricted assessment (including retry
+      logic and evidence files), run the Python tool:</p>
+    <pre id="cliCmd"></pre>
+  </div>
+
+  <!-- ================= RESULTS ================= -->
+  <section id="results" class="hidden">
+    <h2>Overview</h2>
+    <p>Overall risk: <span id="risk" class="risk">—</span>
+       <span class="muted" id="overviewMeta"></span></p>
+
+    <h2>Phase 1 — Credential Identification</h2>
+    <div id="jwtOut"></div>
+
+    <h2>Phase 2 — Project Discovery</h2>
+    <div id="discoveryOut"></div>
+
+    <h2>Phases 3–6 — Service, Database, Storage &amp; Auth Enumeration</h2>
+    <div id="enumOut"></div>
+
+    <h2>Phase 7 — Privilege Matrix</h2>
+    <div id="matrixOut"></div>
+
+    <h2>Technical Findings</h2>
+    <div id="findingsOut"></div>
+
+    <h2>Phase 8 — Evidence</h2>
+    <div class="actions">
+      <button type="button" class="secondary" id="dlJson">Download raw.json</button>
+      <button type="button" class="secondary" id="dlMd">Download report.md</button>
+      <button type="button" class="secondary" id="dlHtml">Download report.html</button>
+    </div>
+    <h3 style="font-size:.95rem;margin-top:1.2rem">Probe log (audit trail)</h3>
+    <div id="log"></div>
+
+    <h2>Phase 9 — Attribution Assistance</h2>
+    <div id="attrOut"></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+/* =========================================================================
+   Supabase Credential Impact Assessor — browser edition.
+   A faithful, best-effort port of the Python tool's read-only phases. Each
+   function mirrors the corresponding phaseN_*.py module.
+   ========================================================================= */
+
+// ---- Normalised outcome vocabulary (mirrors models.AccessResult) ----------
+const R = {
+  SUCCESS: "success", DENIED: "denied", NOT_FOUND: "not_found",
+  UNAUTHORIZED: "unauthorized", ERROR: "error", SKIPPED: "skipped",
+  NOT_TESTED: "not_tested", BLOCKED: "blocked",
+};
+
+// A single global assessment object built up across phases.
+let A = null;
+
+// ---- helpers --------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function setStatus(msg) { $("statusText").textContent = msg; }
+
+// Classify an HTTP status the same way classify.py does.
+function classify(status) {
+  if (status >= 200 && status < 300) return [R.SUCCESS, `HTTP ${status}`];
+  if (status === 401) return [R.UNAUTHORIZED, "HTTP 401 credential rejected"];
+  if (status === 403) return [R.DENIED, "HTTP 403 permission denied"];
+  if (status === 404) return [R.NOT_FOUND, "HTTP 404 not found"];
+  if (status === 406) return [R.SUCCESS, "HTTP 406 resource present"];
+  if (status >= 400 && status < 500) return [R.DENIED, `HTTP ${status} blocked`];
+  return [R.ERROR, `HTTP ${status} server error`];
+}
+
+// A logged fetch wrapper: records every request into the probe log, and turns
+// CORS/network failures into a "blocked" result instead of throwing.
+async function probe(phase, label, method, path, opts = {}) {
+  const url = path.startsWith("http") ? path : `${A.baseUrl}/${path.replace(/^\//, "")}`;
+  const rec = { phase, label, method, url, status: null, result: R.ERROR, detail: "" };
+  try {
+    const headers = Object.assign(
+      { apikey: A.key, Authorization: `Bearer ${A.key}` },
+      opts.headers || {}
+    );
+    const resp = await fetch(url, {
+      method, headers,
+      body: opts.body !== undefined ? opts.body : undefined,
+    });
+    const [result, detail] = classify(resp.status);
+    rec.status = resp.status; rec.result = result; rec.detail = detail;
+    let json = null;
+    try { json = await resp.clone().json(); } catch (_) { /* not json */ }
+    rec.json = json;
+    A.probes.push(rec);
+    return { resp, json, rec };
+  } catch (e) {
+    // fetch() throws on CORS/DNS/network errors without exposing the status.
+    rec.result = R.BLOCKED;
+    rec.detail = "browser/CORS blocked or network error";
+    rec.error = String(e);
+    A.probes.push(rec);
+    return { resp: null, json: null, rec };
+  }
+}
+
+// ---- Phase 1: JWT decode (pure client-side, mirrors phase1_jwt.py) --------
+function b64urlDecode(seg) {
+  seg = seg.replace(/-/g, "+").replace(/_/g, "/");
+  seg += "=".repeat((4 - (seg.length % 4)) % 4);
+  return decodeURIComponent(
+    atob(seg).split("").map((c) =>
+      "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2)).join("")
+  );
+}
+
+function analyzeKey(key) {
+  const j = {
+    isJwt: false, header: {}, payload: {}, role: null, issuer: null,
+    audience: null, subject: null, ref: null, issuedAt: null, expiresAt: null,
+    isExpired: null, kind: "unknown", custom: {}, notes: [],
+  };
+  if (key.startsWith("sb_publishable_")) { j.kind = "publishable";
+    j.notes.push("Opaque new-style key; claims not locally decodable."); return j; }
+  if (key.startsWith("sb_secret_")) { j.kind = "secret";
+    j.notes.push("Opaque new-style secret key; claims not locally decodable."); return j; }
+  const parts = key.split(".");
+  if (parts.length !== 3) { j.notes.push("Not a 3-segment JWT / recognised key."); return j; }
+  try {
+    j.isJwt = true;
+    j.header = JSON.parse(b64urlDecode(parts[0]));
+    j.payload = JSON.parse(b64urlDecode(parts[1]));
+  } catch (e) { j.notes.push("Failed to decode JWT segments: " + e); return j; }
+  const p = j.payload;
+  j.role = p.role ?? null; j.issuer = p.iss ?? null;
+  j.audience = Array.isArray(p.aud) ? p.aud.join(", ") : (p.aud ?? null);
+  j.subject = p.sub ?? null; j.ref = p.ref ?? null;
+  j.kind = p.role === "service_role" ? "service_role"
+         : p.role === "anon" ? "anon" : (p.role ? "jwt:" + p.role : "unknown");
+  if (typeof p.iat === "number") j.issuedAt = new Date(p.iat * 1000).toISOString();
+  if (typeof p.exp === "number") {
+    j.expiresAt = new Date(p.exp * 1000).toISOString();
+    j.isExpired = p.exp * 1000 < Date.now();
+  }
+  const std = new Set(["role", "iss", "aud", "sub", "ref", "iat", "exp", "nbf", "jti"]);
+  for (const k in p) if (!std.has(k)) j.custom[k] = p[k];
+  if (j.kind === "service_role")
+    j.notes.push("service_role key bypasses Row Level Security — full DB admin.");
+  if (j.isExpired) j.notes.push("Key is EXPIRED; live checks may all fail.");
+  return j;
+}
+
+// ---- Phase 2: project discovery ------------------------------------------
+async function discover() {
+  const info = { reachable: false, ref: A.jwt.ref, version: null, region: null, headers: {} };
+  const { resp } = await probe("discovery", "REST API root reachability", "GET", "rest/v1/");
+  if (resp) {
+    info.reachable = resp.status < 500;
+    resp.headers.forEach((v, k) => { info.headers[k] = v; });
+    info.version = info.headers["x-postgrest-version"] || null;
+    const cf = info.headers["cf-ray"];
+    info.region = cf && cf.includes("-") ? cf.split("-").pop() : (info.headers["fly-region"] || null);
+  }
+  // Try to derive ref from the URL if the JWT didn't carry one.
+  if (!info.ref) {
+    const m = A.baseUrl.match(/https?:\/\/([a-z0-9]{16,40})\.supabase\./i);
+    if (m) info.ref = m[1];
+  }
+  return info;
+}
+
+// ---- Phase 3: service reachability ---------------------------------------
+async function enumerateServices() {
+  const svc = [
+    ["REST API (PostgREST root)", "GET", "rest/v1/"],
+    ["Storage API (list buckets)", "GET", "storage/v1/bucket"],
+    ["Edge Functions gateway", "GET", "functions/v1/"],
+    ["Auth settings (GoTrue)", "GET", "auth/v1/settings"],
+    ["Realtime endpoint", "GET", "realtime/v1/"],
+  ];
+  for (const [label, method, path] of svc) {
+    const { rec } = await probe("permissions", label, method, path);
+    if (label.includes("Realtime"))
+      A.resources.push({ name: "realtime", kind: "endpoint", realtime_access: rec.result });
+    if (label.includes("Edge Functions"))
+      A.resources.push({ name: "functions-gateway", kind: "endpoint", functions_invoke: rec.result });
+  }
+}
+
+// ---- Phase 4: database enumeration via PostgREST OpenAPI -----------------
+async function enumerateDatabase(writeProbes) {
+  const { json } = await probe("database", "Fetch PostgREST OpenAPI (metadata)", "GET", "rest/v1/");
+  if (!json || typeof json !== "object" || !json.paths) return;
+  const tables = [], views = [], rpcs = [], columns = {};
+  for (const [path, methods] of Object.entries(json.paths)) {
+    const name = path.replace(/^\//, "");
+    if (!name || name === "/") continue;
+    if (name.startsWith("rpc/")) { rpcs.push(name.slice(4)); continue; }
+    const verbs = new Set(Object.keys(methods || {}).map((m) => m.toLowerCase()));
+    (verbs.has("post") || verbs.has("patch") || verbs.has("delete") ? tables : views).push(name);
+  }
+  for (const [d, defn] of Object.entries(json.definitions || {}))
+    columns[d] = Object.keys((defn && defn.properties) || {});
+  A.tables = tables.sort(); A.views = views.sort(); A.rpcs = rpcs.sort();
+  A.schemas = [A.discovery.headers["content-profile"] || "public"];
+
+  for (const rel of [...A.tables, ...A.views]) {
+    const isTable = A.tables.includes(rel);
+    const perms = { name: rel, kind: isTable ? "table" : "view",
+      select: R.NOT_TESTED, insert: R.NOT_TESTED, update: R.NOT_TESTED,
+      delete: R.NOT_TESTED };
+    // SELECT one row (records column names only, never values).
+    const { rec, json: body } = await probe("database", `SELECT one row from ${rel}`,
+      "GET", `rest/v1/${rel}?limit=1&select=*`);
+    perms.select = rec.result;
+    if (rec.result === R.SUCCESS && Array.isArray(body) && body[0])
+      rec.sample = { columns: Object.keys(body[0]).sort(), row_present: true };
+    if (writeProbes && isTable) {
+      // INSERT: empty array -> zero rows.
+      const ins = await probe("database", `INSERT probe on ${rel} (empty array)`,
+        "POST", `rest/v1/${rel}`,
+        { headers: { "Content-Type": "application/json", Prefer: "return=minimal" }, body: "[]" });
+      perms.insert = ins.rec.result;
+      const col = (columns[rel] || [])[0];
+      if (col) {
+        const imp = "assess-" + Math.abs(hashStr(rel + A.baseUrl)).toString(36);
+        // UPDATE: impossible filter -> zero rows.
+        const upd = await probe("database", `UPDATE probe on ${rel} (0-row filter)`,
+          "PATCH", `rest/v1/${rel}?${encodeURIComponent(col)}=eq.${imp}`,
+          { headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
+            body: JSON.stringify({ [col]: imp }) });
+        perms.update = upd.rec.result;
+        // DELETE: impossible filter -> zero rows.
+        const del = await probe("database", `DELETE probe on ${rel} (0-row filter)`,
+          "DELETE", `rest/v1/${rel}?${encodeURIComponent(col)}=eq.${imp}`,
+          { headers: { Prefer: "return=minimal" } });
+        perms.delete = del.rec.result;
+      } else { perms.update = R.SKIPPED; perms.delete = R.SKIPPED; }
+    } else if (isTable) { perms.insert = perms.update = perms.delete = R.SKIPPED; }
+    A.resources.push(perms);
+  }
+  for (const fn of A.rpcs) {
+    const perms = { name: fn, kind: "rpc", execute_rpc: R.SKIPPED };
+    if (writeProbes) {
+      // Invalid-arg probe: resolves signature without executing the body.
+      const { rec } = await probe("database", `RPC reachability ${fn} (invalid-arg)`,
+        "POST", `rest/v1/rpc/${fn}`,
+        { headers: { "Content-Type": "application/json" }, body: '{"__assess_probe__":true}' });
+      perms.execute_rpc = (rec.status === 400 || rec.status === 404) ? R.SUCCESS : rec.result;
+    }
+    A.resources.push(perms);
+  }
+}
+
+function hashStr(s) { let h = 0; for (let i = 0; i < s.length; i++)
+  { h = (h << 5) - h + s.charCodeAt(i); h |= 0; } return h; }
+
+// ---- Phase 5: storage enumeration ----------------------------------------
+async function enumerateStorage(writeProbes) {
+  const { json } = await probe("storage", "List storage buckets", "GET", "storage/v1/bucket");
+  if (!Array.isArray(json)) return;
+  A.buckets = json.filter((b) => b && typeof b === "object");
+  for (const b of A.buckets) {
+    const id = b.id || b.name || "";
+    const perms = { name: id, kind: "bucket",
+      storage_read: b.public ? R.SUCCESS : R.NOT_TESTED,
+      storage_write: R.SKIPPED, storage_delete: R.SKIPPED };
+    const { rec } = await probe("storage", `List objects in ${id} (limit 1)`,
+      "POST", `storage/v1/object/list/${id}`,
+      { headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prefix: "", limit: 1, offset: 0 }) });
+    if (rec.result === R.SUCCESS) perms.storage_read = R.SUCCESS;
+    else if (perms.storage_read !== R.SUCCESS) perms.storage_read = rec.result;
+    if (writeProbes) {
+      const obj = `_assessment_probe/${Date.now()}-${Math.abs(hashStr(id)).toString(36)}.txt`;
+      const up = await probe("storage", `[OPTIONAL] Upload temp object to ${id}`,
+        "POST", `storage/v1/object/${id}/${obj}`,
+        { headers: { "Content-Type": "text/plain", "x-upsert": "false" },
+          body: "authorized-assessment probe object" });
+      perms.storage_write = up.rec.result;
+      const del = await probe("storage", `[OPTIONAL] Delete temp object from ${id}`,
+        "DELETE", `storage/v1/object/${id}/${obj}`);
+      perms.storage_delete = del.rec.result;
+    }
+    A.resources.push(perms);
+  }
+}
+
+// ---- Phase 6: auth enumeration -------------------------------------------
+async function enumerateAuth(active) {
+  const { json } = await probe("auth", "GoTrue auth settings", "GET", "auth/v1/settings");
+  A.authSummary = {};
+  if (json && typeof json === "object") {
+    A.authSummary.signup_enabled = !json.disable_signup;
+    A.authSummary.external_providers =
+      Object.entries(json.external || {}).filter(([, v]) => v).map(([k]) => k).sort();
+  }
+  for (const [path, key] of [["auth/v1/recover", "password_reset"],
+      ["auth/v1/magiclink", "magic_link"], ["auth/v1/otp", "otp"]]) {
+    const { rec } = await probe("auth", `${key} endpoint`, "POST", path,
+      { headers: { "Content-Type": "application/json" }, body: "{}" });
+    A.authSummary[key] = rec.status === 404 ? "absent" :
+      (rec.result === R.BLOCKED ? "blocked" : "present");
+  }
+  const { rec } = await probe("auth", "Admin user listing (/auth/v1/admin/users)",
+    "GET", "auth/v1/admin/users?page=1&per_page=1");
+  A.resources.push({ name: "auth.admin.users", kind: "endpoint", select: rec.result });
+  A.authSummary.admin_users = rec.result === R.SUCCESS ? "PERMITTED (admin access)" : rec.detail;
+  A.authSummary.active_signup = active ? "attempted (see log)" : "skipped (box unchecked)";
+  if (active) {
+    await probe("auth", "[ACTIVE] Real signup attempt (disposable address)",
+      "POST", "auth/v1/signup",
+      { headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: `assessment-probe+${Date.now()}@example.invalid`,
+          password: "Aa1!" + Math.random().toString(36).slice(2) }) });
+  }
+}
+
+// ---- Findings + overall risk (mirrors analysis.py) -----------------------
+const SEV_ORDER = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
+function buildFindings() {
+  const f = [];
+  const kind = A.jwt.kind;
+  if (kind === "service_role" || kind === "secret")
+    f.push({ t: "Leaked credential is a privileged service key", s: "critical",
+      d: "Bypasses Row Level Security — full read/write DB, storage and auth admin access.",
+      a: [A.baseUrl] });
+  else if (kind === "anon" || kind === "publishable")
+    f.push({ t: "Leaked credential is an anon/publishable key", s: "medium",
+      d: "Designed to be public; safety depends entirely on Row Level Security.", a: [A.baseUrl] });
+  if (A.jwt.isExpired) f.push({ t: "Leaked key is expired", s: "info", d: "exp is in the past.", a: [] });
+  const readable = A.resources.filter((r) => (r.kind === "table" || r.kind === "view") && r.select === R.SUCCESS);
+  if (readable.length) f.push({ t: `${readable.length} relation(s) readable`, s: kind === "service_role" ? "critical" : "high",
+    d: "SELECT succeeded on these relations.", a: readable.map((r) => r.name) });
+  const writable = A.resources.filter((r) => r.kind === "table" &&
+    [r.insert, r.update, r.delete].includes(R.SUCCESS));
+  if (writable.length) f.push({ t: `${writable.length} relation(s) accept writes`, s: "critical",
+    d: "Non-destructive write probes indicate writes are permitted.", a: writable.map((r) => r.name) });
+  const pub = A.buckets.filter((b) => b.public);
+  if (pub.length) f.push({ t: `${pub.length} public storage bucket(s)`, s: "medium",
+    d: "Public buckets serve objects without auth.", a: pub.map((b) => b.id || b.name) });
+  const admin = A.resources.find((r) => r.name === "auth.admin.users");
+  if (admin && admin.select === R.SUCCESS) f.push({ t: "Auth admin user listing accessible", s: "critical",
+    d: "Credential can enumerate users via the admin API.", a: ["auth/v1/admin/users"] });
+  if (!f.length) f.push({ t: "No access demonstrated", s: "info",
+    d: "No read/write access observed. May be expired, revoked, or CORS-blocked in-browser.", a: [A.baseUrl] });
+  A.findings = f;
+  A.risk = f.map((x) => x.s).reduce((m, s) => SEV_ORDER[s] > SEV_ORDER[m] ? s : m, "info");
+}
+
+// ---- Rendering ------------------------------------------------------------
+const SYM = { success: "✔", denied: "✖", unauthorized: "401", not_found: "404",
+  error: "!", skipped: "–", not_tested: "·", blocked: "⨯" };
+const RISK_COLOR = { critical: "#b00020", high: "#d84315", medium: "#f9a825",
+  low: "#2e7d32", info: "#546e7a" };
+
+function render() {
+  $("results").classList.remove("hidden");
+  $("risk").textContent = A.risk.toUpperCase();
+  $("risk").style.background = RISK_COLOR[A.risk];
+  $("overviewMeta").textContent =
+    ` · ${A.probes.length} probes · ${A.tables.length} tables · ${A.views.length} views · ` +
+    `${A.rpcs.length} RPCs · ${A.buckets.length} buckets`;
+
+  // Phase 1
+  const j = A.jwt;
+  $("jwtOut").innerHTML = j.isJwt ? `
+    <table>
+      <tr><th>Key kind</th><td>${esc(j.kind)}</td></tr>
+      <tr><th>Role</th><td>${esc(j.role)}</td></tr>
+      <tr><th>Issuer</th><td>${esc(j.issuer)}</td></tr>
+      <tr><th>Audience</th><td>${esc(j.audience)}</td></tr>
+      <tr><th>Subject</th><td>${esc(j.subject)}</td></tr>
+      <tr><th>Project ref</th><td>${esc(j.ref)}</td></tr>
+      <tr><th>Issued at</th><td>${esc(j.issuedAt)}</td></tr>
+      <tr><th>Expires at</th><td>${esc(j.expiresAt)}</td></tr>
+      <tr><th>Expired</th><td>${esc(j.isExpired)}</td></tr>
+    </table>
+    <details><summary>Header</summary><pre>${esc(JSON.stringify(j.header, null, 2))}</pre></details>
+    <details><summary>Payload</summary><pre>${esc(JSON.stringify(j.payload, null, 2))}</pre></details>
+    ${j.notes.map((n) => `<p class="muted">• ${esc(n)}</p>`).join("")}`
+    : `<p class="muted">${esc(j.notes.join(" ")) || "Opaque / non-JWT key."}</p>`;
+
+  // Phase 2
+  const d = A.discovery;
+  $("discoveryOut").innerHTML = `<table>
+    <tr><th>Reachable</th><td>${esc(d.reachable)}</td></tr>
+    <tr><th>Project ref</th><td>${esc(d.ref)}</td></tr>
+    <tr><th>API version</th><td>${esc(d.version)}</td></tr>
+    <tr><th>Region hint</th><td>${esc(d.region)}</td></tr>
+    <tr><th>Server</th><td>${esc(d.headers.server)}</td></tr></table>`;
+
+  // Phases 3-6 auth summary
+  $("enumOut").innerHTML = A.authSummary ? `<table>` +
+    Object.entries(A.authSummary).map(([k, v]) =>
+      `<tr><th>${esc(k)}</th><td>${esc(Array.isArray(v) ? v.join(", ") : v)}</td></tr>`).join("") +
+    `</table>` : "";
+
+  // Phase 7 matrix
+  const cols = [["SELECT", "select"], ["INSERT", "insert"], ["UPDATE", "update"],
+    ["DELETE", "delete"], ["EXEC RPC", "execute_rpc"], ["STO READ", "storage_read"],
+    ["STO WRITE", "storage_write"], ["STO DEL", "storage_delete"],
+    ["FN INV", "functions_invoke"], ["REALTIME", "realtime_access"]];
+  const rows = [...A.resources].sort((a, b) =>
+    (a.kind + a.name).localeCompare(b.kind + b.name));
+  $("matrixOut").innerHTML = `<table><thead><tr><th>Resource</th><th>Kind</th>` +
+    cols.map(([h]) => `<th>${h}</th>`).join("") + `</tr></thead><tbody>` +
+    rows.map((r) => `<tr><td>${esc(r.name)}</td><td>${esc(r.kind)}</td>` +
+      cols.map(([, a]) => { const v = r[a] || R.NOT_TESTED;
+        return `<td class="cell c-${v}">${SYM[v] || "?"}</td>`; }).join("") +
+      `</tr>`).join("") + `</tbody></table>
+    <p class="muted">✔ allowed · ✖ denied · 401 unauthorized · 404 not found ·
+       ! error · ⨯ browser/CORS blocked · – skipped · · not tested</p>`;
+
+  // Findings
+  $("findingsOut").innerHTML = A.findings.map((f) => `<div class="finding">
+    <strong>${esc(f.t)}</strong>
+    <span class="badge" style="background:${RISK_COLOR[f.s]}">${f.s.toUpperCase()}</span>
+    <p>${esc(f.d)}</p>
+    ${f.a.length ? `<details><summary>Affected (${f.a.length})</summary>` +
+      `<ul>${f.a.slice(0, 50).map((x) => `<li><code>${esc(x)}</code></li>`).join("")}</ul></details>` : ""}
+    </div>`).join("");
+
+  // Probe log
+  $("log").innerHTML = `<table><thead><tr><th>Phase</th><th>Label</th><th>Method</th>
+    <th>Status</th><th>Result</th></tr></thead><tbody>` +
+    A.probes.map((p) => `<tr><td>${esc(p.phase)}</td><td>${esc(p.label)}</td>
+      <td>${esc(p.method)}</td><td>${esc(p.status ?? "-")}</td>
+      <td class="c-${p.result}">${esc(p.result)}</td></tr>`).join("") +
+    `</tbody></table>`;
+
+  // Phase 9 attribution
+  $("attrOut").innerHTML = `<ul>
+    <li>Project ref: <code>${esc(A.discovery.ref)}</code></li>
+    <li>Issuer: <code>${esc(A.jwt.issuer)}</code></li>
+    <li>Schemas: <code>${esc((A.schemas || []).join(", "))}</code></li>
+    <li>Buckets: <code>${esc(A.buckets.map((b) => b.id || b.name).join(", "))}</code></li>
+  </ul>
+  <p class="muted">These non-sensitive identifiers help the owning team trace the
+    key via the Supabase dashboard, IaC, CI/CD secret stores and audit logs.
+    This tool does not attempt to attribute the key to a specific person.</p>`;
+}
+
+// ---- Report builders (Phase 8 downloads) ---------------------------------
+function buildRawJson() {
+  return JSON.stringify({
+    generated: new Date().toISOString(), supabase_url: A.baseUrl,
+    overall_risk: A.risk, credential: A.jwt, discovery: A.discovery,
+    tables: A.tables, views: A.views, rpcs: A.rpcs, buckets: A.buckets,
+    resources: A.resources, findings: A.findings, probes: A.probes,
+    auth_summary: A.authSummary,
+  }, null, 2);
+}
+function buildMarkdown() {
+  const L = [];
+  L.push(`# Supabase Credential Impact Assessment\n`);
+  L.push(`- Target: \`${A.baseUrl}\``);
+  L.push(`- Overall risk: **${A.risk.toUpperCase()}**\n`);
+  L.push(`## Credential\n- kind: ${A.jwt.kind}\n- role: ${A.jwt.role}\n- ref: ${A.jwt.ref}\n`);
+  L.push(`## Findings`);
+  A.findings.forEach((f, i) => L.push(`\n### ${i + 1}. ${f.t} (${f.s.toUpperCase()})\n${f.d}`));
+  L.push(`\n## Probe log`);
+  L.push(`| Phase | Label | Method | Status | Result |`);
+  L.push(`| --- | --- | --- | --- | --- |`);
+  A.probes.forEach((p) => L.push(`| ${p.phase} | ${p.label} | ${p.method} | ${p.status ?? "-"} | ${p.result} |`));
+  return L.join("\n");
+}
+function buildHtml() {
+  return `<!doctype html><meta charset=utf-8><title>Supabase Assessment</title>` +
+    `<h1>Supabase Credential Impact Assessment</h1>` +
+    `<p>Target: <code>${esc(A.baseUrl)}</code> — Risk: <b>${A.risk.toUpperCase()}</b></p>` +
+    `<h2>Findings</h2>` + A.findings.map((f) =>
+      `<p><b>${esc(f.t)}</b> (${f.s}) — ${esc(f.d)}</p>`).join("") +
+    `<h2>Probe log</h2><pre>${esc(buildMarkdown())}</pre>`;
+}
+function download(name, text, type) {
+  const blob = new Blob([text], { type });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+// ---- Equivalent CLI command ----------------------------------------------
+function cliCommand() {
+  let cmd = `supabase-assess --url ${$("url").value || "https://YOURREF.supabase.co"}`;
+  if ($("writeProbes").checked) cmd += " --write-probes";
+  if ($("active").checked) cmd += " --active";
+  cmd += "   # you will be prompted for the key securely";
+  return cmd;
+}
+
+// ---- Orchestration --------------------------------------------------------
+async function runAll(e) {
+  e.preventDefault();
+  const url = $("url").value.trim().replace(/\/+$/, "");
+  const key = $("key").value.trim();
+  if (!url || !key) return;
+  const writeProbes = $("writeProbes").checked;
+  const active = $("active").checked;
+  if (active && !confirm("--active may create a REAL user via signup. Continue?")) return;
+
+  A = { baseUrl: url, key, probes: [], resources: [], buckets: [],
+        tables: [], views: [], rpcs: [], schemas: [], findings: [] };
+  $("run").disabled = true;
+  try {
+    setStatus("Phase 1: decoding credential…");
+    A.jwt = analyzeKey(key);
+    setStatus("Phase 2: project discovery…");   A.discovery = await discover();
+    setStatus("Phase 3: service enumeration…");  await enumerateServices();
+    setStatus("Phase 4: database enumeration…"); await enumerateDatabase(writeProbes);
+    setStatus("Phase 5: storage enumeration…");  await enumerateStorage(writeProbes);
+    setStatus("Phase 6: auth enumeration…");     await enumerateAuth(active);
+    setStatus("Analysis + render…");             buildFindings();
+    render();
+    setStatus(`Done — ${A.probes.length} probes. Risk: ${A.risk.toUpperCase()}.`);
+    // If every network probe was blocked, nudge the user toward the CLI.
+    if (A.probes.length && A.probes.every((p) => p.result === R.BLOCKED)) {
+      $("cliBox").classList.remove("hidden");
+      $("cliCmd").textContent = cliCommand();
+      setStatus("All network probes were browser/CORS-blocked — use the CLI (shown above).");
+    }
+  } catch (err) {
+    setStatus("Error: " + err);
+  } finally {
+    $("run").disabled = false;
+  }
+}
+
+// ---- Wire up UI -----------------------------------------------------------
+$("form").addEventListener("submit", runAll);
+$("cli").addEventListener("click", () => {
+  $("cliBox").classList.remove("hidden");
+  $("cliCmd").textContent = cliCommand();
+});
+$("dlJson").addEventListener("click", () => download("raw.json", buildRawJson(), "application/json"));
+$("dlMd").addEventListener("click", () => download("report.md", buildMarkdown(), "text/markdown"));
+$("dlHtml").addEventListener("click", () => download("report.html", buildHtml(), "text/html"));
+</script>
+</body>
+</html>

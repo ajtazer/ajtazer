@@ -1,0 +1,10 @@
+{
+  "apiKey": "AIzaSyEXAMPLE_REPLACE_WITH_EXPOSED_KEY",
+  "authDomain": "your-project.firebaseapp.com",
+  "projectId": "your-project",
+  "storageBucket": "your-project.appspot.com",
+  "messagingSenderId": "1234567890",
+  "appId": "1:1234567890:web:abcdef123456",
+  "databaseURL": "https://your-project-default-rtdb.firebaseio.com",
+  "measurementId": "G-XXXXXXXXXX"
+}

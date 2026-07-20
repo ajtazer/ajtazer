@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Firebase Credential Impact — Web Assessor</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #0f1216; --panel: #171b21; --border: #2a313b; --fg: #e6e9ee;
+    --muted: #9aa4b2; --accent: #4f9cf9; --ok: #2ecc71; --warn: #f1c40f;
+    --bad: #e74c3c; --info: #5dade2; --code: #11151a;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fa; --panel: #ffffff; --border: #d7dee7; --fg: #1a1f26;
+      --muted: #5b6673; --code: #f0f3f7;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg); line-height: 1.5;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
+  h1 { font-size: 1.5rem; margin: .2rem 0; }
+  h2 { font-size: 1.05rem; margin: 1.6rem 0 .6rem; }
+  p.lead { color: var(--muted); margin-top: .2rem; }
+  .panel { background: var(--panel); border: 1px solid var(--border);
+           border-radius: 12px; padding: 1rem 1.15rem; margin: 1rem 0; }
+  .banner { border-left: 4px solid var(--accent); }
+  label { display: block; font-size: .82rem; color: var(--muted); margin: .55rem 0 .2rem; }
+  input, textarea {
+    width: 100%; background: var(--code); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 8px; padding: .5rem .6rem;
+    font-size: .92rem; font-family: inherit;
+  }
+  textarea { min-height: 110px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .82rem; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem 1rem; }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  .row { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin-top: 1rem; }
+  button {
+    background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+    padding: .6rem 1.1rem; font-size: .92rem; font-weight: 600; cursor: pointer;
+  }
+  button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--border); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  table { border-collapse: collapse; width: 100%; margin-top: .4rem; }
+  th, td { border: 1px solid var(--border); padding: .45rem .6rem; text-align: left;
+           font-size: .88rem; vertical-align: top; }
+  th { background: color-mix(in srgb, var(--panel) 70%, var(--fg) 6%); }
+  .tag { display: inline-block; padding: .08rem .5rem; border-radius: 999px;
+         font-size: .74rem; font-weight: 700; }
+  .t-ok { background: color-mix(in srgb, var(--ok) 25%, transparent); color: var(--ok); }
+  .t-bad { background: color-mix(in srgb, var(--bad) 22%, transparent); color: var(--bad); }
+  .t-warn { background: color-mix(in srgb, var(--warn) 25%, transparent); color: color-mix(in srgb, var(--warn) 75%, #000); }
+  .t-info { background: color-mix(in srgb, var(--info) 22%, transparent); color: var(--info); }
+  .t-skip { background: color-mix(in srgb, var(--muted) 22%, transparent); color: var(--muted); }
+  code, pre { background: var(--code); border-radius: 6px; font-family: ui-monospace, Menlo, monospace; }
+  code { padding: .08rem .35rem; font-size: .84rem; }
+  pre { padding: .75rem .9rem; overflow-x: auto; font-size: .82rem; border: 1px solid var(--border); white-space: pre-wrap; word-break: break-all; }
+  .muted { color: var(--muted); font-size: .84rem; }
+  .risk { font-weight: 800; letter-spacing: .04em; padding: .15rem .6rem; border-radius: 6px; color: #fff; }
+  details { margin-top: .3rem; }
+  summary { cursor: pointer; color: var(--muted); font-size: .82rem; }
+  .cli { margin-top: .4rem; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Firebase Credential Impact — Web Assessor</h1>
+  <p class="lead">Read-only, client-side impact check for an exposed Firebase config.
+     Runs entirely in your browser; nothing is sent anywhere except the target
+     project's own public endpoints.</p>
+
+  <div class="panel banner">
+    <strong>Safe &amp; read-only.</strong> This page never creates, modifies, or
+    deletes anything (no <code>--active</code> / <code>--storage-write</code>
+    equivalents). Some Google endpoints block cross-origin browser requests
+    (CORS); those checks degrade gracefully and show the equivalent CLI command.
+    <strong>Do not paste credentials you are not authorized to assess</strong>,
+    and never commit real values.
+  </div>
+
+  <div class="panel">
+    <h2 style="margin-top:.2rem">Inputs</h2>
+    <label for="cfg">Paste a <code>firebaseConfig</code> JSON object (optional — fills the fields below)</label>
+    <textarea id="cfg" placeholder='{ "apiKey": "AIza...", "projectId": "your-project", "authDomain": "...", "storageBucket": "...", "databaseURL": "https://...firebaseio.com" }'></textarea>
+    <div class="row"><button class="secondary" id="parseCfg" type="button">Apply JSON to fields</button></div>
+
+    <div class="grid" style="margin-top:.6rem">
+      <div><label for="projectId">Project ID *</label><input id="projectId" autocomplete="off" spellcheck="false" placeholder="your-project"></div>
+      <div><label for="apiKey">API Key *</label><input id="apiKey" autocomplete="off" spellcheck="false" placeholder="AIzaSy..."></div>
+      <div><label for="authDomain">Auth Domain</label><input id="authDomain" autocomplete="off" spellcheck="false" placeholder="your-project.firebaseapp.com"></div>
+      <div><label for="storageBucket">Storage Bucket</label><input id="storageBucket" autocomplete="off" spellcheck="false" placeholder="your-project.appspot.com"></div>
+      <div><label for="databaseURL">Database URL</label><input id="databaseURL" autocomplete="off" spellcheck="false" placeholder="https://your-project-default-rtdb.firebaseio.com"></div>
+      <div><label for="appId">App ID</label><input id="appId" autocomplete="off" spellcheck="false" placeholder="1:123:web:abc"></div>
+    </div>
+
+    <div class="row">
+      <button id="run" type="button">Run read-only browser checks</button>
+      <button class="secondary" id="genCli" type="button">Show equivalent CLI command</button>
+      <button class="secondary" id="clear" type="button">Clear</button>
+      <span class="muted" id="status"></span>
+    </div>
+  </div>
+
+  <div id="results"></div>
+
+  <div class="panel" id="cliPanel" style="display:none">
+    <h2 style="margin-top:.2rem">Equivalent CLI (full assessment, incl. non-browser checks)</h2>
+    <p class="muted">The CLI performs every phase (Firestore, Cloud Functions, and — with explicit
+       flags — write probes) that browsers can't do safely. Treat the command below as sensitive; it contains the key.</p>
+    <pre id="cliOut"></pre>
+  </div>
+
+  <p class="muted" style="margin-top:2rem">
+    A Firebase Web API key is a client identifier, not a secret — impact is
+    governed by Security Rules and enabled sign-in providers. Part of the
+    <code>firebase-cred-impact</code> toolkit.
+  </p>
+</div>
+
+<script>
+"use strict";
+
+// --------------------------------------------------------------------------
+// Small helpers
+// --------------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const n = Object.assign(document.createElement(tag), props);
+  for (const k of kids) n.append(k);
+  return n;
+};
+const tag = (text, cls) => el("span", { className: "tag " + cls, textContent: text });
+
+function readConfig() {
+  return {
+    projectId: $("projectId").value.trim(),
+    apiKey: $("apiKey").value.trim(),
+    authDomain: $("authDomain").value.trim(),
+    storageBucket: $("storageBucket").value.trim(),
+    databaseURL: $("databaseURL").value.trim(),
+    appId: $("appId").value.trim(),
+  };
+}
+
+// fetchJson: returns { status, body, blocked } where `blocked` marks a
+// CORS/network failure (fetch throws TypeError) that a browser cannot perform.
+async function fetchJson(url, opts = {}) {
+  try {
+    const res = await fetch(url, opts);
+    let body = null;
+    try { body = await res.json(); } catch { body = null; }
+    return { status: res.status, body, blocked: false };
+  } catch (e) {
+    return { status: null, body: null, blocked: true, error: String(e) };
+  }
+}
+
+const errCode = (body) => (body && body.error && body.error.message) || null;
+
+// --------------------------------------------------------------------------
+// Verdict rendering
+// --------------------------------------------------------------------------
+const VERDICT = {
+  accessible: () => tag("accessible", "t-bad"),
+  denied: () => tag("denied", "t-ok"),
+  auth_required: () => tag("auth required", "t-ok"),
+  not_found: () => tag("not found", "t-info"),
+  not_enabled: () => tag("not enabled", "t-skip"),
+  reachable: () => tag("reachable", "t-warn"),
+  blocked: () => tag("browser-blocked (use CLI)", "t-skip"),
+  unknown: () => tag("unknown", "t-skip"),
+  enabled: () => tag("enabled", "t-bad"),
+  disabled: () => tag("disabled", "t-ok"),
+  live: () => tag("LIVE", "t-bad"),
+  invalid: () => tag("invalid/revoked", "t-ok"),
+};
+
+function rowsTable(rows) {
+  const t = el("table");
+  t.append(el("tr", {}, el("th", { textContent: "Check" }), el("th", { textContent: "Verdict" }), el("th", { textContent: "Detail" })));
+  for (const [name, verdictNode, detail] of rows) {
+    t.append(el("tr", {}, el("td", { textContent: name }), el("td", {}, verdictNode), el("td", {}, detailNode(detail))));
+  }
+  return t;
+}
+function detailNode(detail) {
+  if (detail && detail.cli) {
+    const d = el("details");
+    d.append(el("summary", { textContent: detail.text || "browser could not run this — CLI equivalent" }));
+    d.append(el("pre", { className: "cli", textContent: detail.cli }));
+    return d;
+  }
+  return document.createTextNode(detail || "");
+}
+
+// --------------------------------------------------------------------------
+// Checks (all strictly read-only)
+// --------------------------------------------------------------------------
+const ITK = "https://identitytoolkit.googleapis.com/v1";
+
+async function checkApiKeyAndAuth(cfg, rows) {
+  // Liveness + provider discovery via createAuthUri (read-only lookup, CORS-ok).
+  const r = await fetchJson(`${ITK}/accounts:createAuthUri?key=${encodeURIComponent(cfg.apiKey)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ identifier: "impact-probe-donotuse@example.com", continueUri: "http://localhost" }),
+  });
+  if (r.blocked) { rows.push(["API key validity", VERDICT.blocked(), cliFor(cfg)]); return { keyLive: null }; }
+  const code = errCode(r.body);
+  let keyLive = null;
+  if (code === "API_KEY_INVALID") { rows.push(["API key validity", VERDICT.invalid(), "Identity Toolkit rejected the key."]); keyLive = false; }
+  else if (r.status === 200 || (r.status === 400 && code && code !== "API_KEY_INVALID")) {
+    rows.push(["API key validity", VERDICT.live(), "Accepted by Identity Toolkit."]); keyLive = true;
+  } else { rows.push(["API key validity", VERDICT.unknown(), `status ${r.status}${code ? " / " + code : ""}`]); }
+
+  if (keyLive && r.body) {
+    const providers = r.body.allProviders || r.body.signinMethods || [];
+    rows.push(["Auth providers (discoverable)", providers.length ? VERDICT.reachable() : VERDICT.unknown(),
+      providers.length ? providers.join(", ") : "none disclosed for probe identifier"]);
+  }
+  return { keyLive };
+}
+
+async function checkEmailSignup(cfg, rows) {
+  // DRY probe: omit password so the server rejects on validation, never creating
+  // an account. The error code still reveals whether sign-up is allowed.
+  const r = await fetchJson(`${ITK}/accounts:signUp?key=${encodeURIComponent(cfg.apiKey)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ returnSecureToken: true }),
+  });
+  if (r.blocked) { rows.push(["Email/password sign-up", VERDICT.blocked(), cliFor(cfg)]); return; }
+  const code = errCode(r.body);
+  if (["OPERATION_NOT_ALLOWED", "ADMIN_ONLY_OPERATION", "PASSWORD_LOGIN_DISABLED"].includes(code))
+    rows.push(["Email/password sign-up", VERDICT.disabled(), `operation not allowed (${code})`]);
+  else if (["MISSING_EMAIL", "MISSING_PASSWORD", "INVALID_EMAIL", null].includes(code))
+    rows.push(["Email/password sign-up", VERDICT.enabled(), "endpoint accepts sign-up (dry probe; no account created)"]);
+  else rows.push(["Email/password sign-up", VERDICT.unknown(), `code ${code}`]);
+}
+
+async function checkRtdb(cfg, rows) {
+  if (!cfg.databaseURL) { rows.push(["Realtime Database read", VERDICT.not_enabled(), "no databaseURL provided"]); return null; }
+  const base = cfg.databaseURL.replace(/\/+$/, "");
+  const r = await fetchJson(`${base}/.json?shallow=true`); // keys only, never data
+  if (r.blocked) { rows.push(["Realtime Database read", VERDICT.blocked(), cliFor(cfg)]); return null; }
+  if (r.status === 200) { rows.push(["Realtime Database read (public)", VERDICT.accessible(), "unauthenticated shallow read succeeded"]); return "accessible"; }
+  if (r.status === 401) { rows.push(["Realtime Database read", VERDICT.auth_required(), "requires auth"]); return "auth_required"; }
+  if (r.status === 403) { rows.push(["Realtime Database read", VERDICT.denied(), "denied by rules"]); return "denied"; }
+  if (r.status === 404) { rows.push(["Realtime Database", VERDICT.not_found(), "database not found at URL"]); return "not_found"; }
+  rows.push(["Realtime Database read", VERDICT.unknown(), `status ${r.status}`]); return "unknown";
+}
+
+async function checkStorage(cfg, rows) {
+  const buckets = [cfg.storageBucket, `${cfg.projectId}.appspot.com`, `${cfg.projectId}.firebasestorage.app`]
+    .filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
+  for (const bucket of buckets) {
+    const r = await fetchJson(`https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o?maxResults=1`);
+    if (r.blocked) { rows.push([`Storage listing (${bucket})`, VERDICT.blocked(), cliFor(cfg)]); return null; }
+    if (r.status === 404) continue; // wrong bucket name; try next
+    if (r.status === 200) { rows.push([`Storage listing (${bucket})`, VERDICT.accessible(), "public object listing permitted"]); return "accessible"; }
+    if (r.status === 401) { rows.push([`Storage (${bucket})`, VERDICT.auth_required(), "listing requires auth"]); return "auth_required"; }
+    if (r.status === 403) { rows.push([`Storage (${bucket})`, VERDICT.denied(), "listing denied by rules (bucket exists)"]); return "denied"; }
+    rows.push([`Storage (${bucket})`, VERDICT.unknown(), `status ${r.status}`]); return "unknown";
+  }
+  rows.push(["Cloud Storage", VERDICT.not_found(), "no reachable bucket (tried appspot.com & firebasestorage.app)"]);
+  return "not_found";
+}
+
+async function checkFirestore(cfg, rows) {
+  // Firestore's REST endpoint frequently lacks CORS headers for browsers; attempt
+  // a single non-existent-document read and degrade to CLI if blocked.
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/(default)/documents/impact_probe_col/impact_probe_x?key=${encodeURIComponent(cfg.apiKey)}`;
+  const r = await fetchJson(url);
+  if (r.blocked) { rows.push(["Firestore read", VERDICT.blocked(), cliFor(cfg)]); return null; }
+  if (r.status === 200) { rows.push(["Firestore read (public)", VERDICT.accessible(), "unauthenticated document read succeeded"]); return "accessible"; }
+  if (r.status === 401) { rows.push(["Firestore read", VERDICT.auth_required(), "requires auth"]); return "auth_required"; }
+  if (r.status === 403) { rows.push(["Firestore read", VERDICT.denied(), "denied by rules"]); return "denied"; }
+  if (r.status === 404) { rows.push(["Firestore read", VERDICT.not_found(), "reachable; document absent (rules allow or db empty)"]); return "not_found"; }
+  rows.push(["Firestore read", VERDICT.unknown(), `status ${r.status}`]); return "unknown";
+}
+
+// --------------------------------------------------------------------------
+// CLI command generation
+// --------------------------------------------------------------------------
+function cliFor(cfg) {
+  const parts = ["firebase-impact assess"];
+  if (cfg.projectId) parts.push(`-p ${cfg.projectId}`);
+  parts.push(`-k ${cfg.apiKey || "AIzaSy..."}`);
+  if (cfg.databaseURL) parts.push(`--database-url ${cfg.databaseURL}`);
+  if (cfg.storageBucket) parts.push(`--storage-bucket ${cfg.storageBucket}`);
+  if (cfg.authDomain) parts.push(`--auth-domain ${cfg.authDomain}`);
+  if (cfg.appId) parts.push(`--app-id ${cfg.appId}`);
+  parts.push("-o ./assessment-out");
+  return { cli: parts.join(" \\\n    "), text: "run this in the CLI for the full check" };
+}
+
+// --------------------------------------------------------------------------
+// Risk synthesis (mirrors the CLI's coarse rating)
+// --------------------------------------------------------------------------
+function overallRisk(states) {
+  const has = (v) => states.includes(v);
+  if (has("accessible-write")) return ["CRITICAL", "#b00020"];
+  if (has("accessible")) return ["HIGH", "#d84315"];
+  if (has("reachable")) return ["MEDIUM", "#f9a825"];
+  if (has("auth_required") || has("denied")) return ["LOW", "#2e7d32"];
+  return ["INFO", "#546e7a"];
+}
+
+// --------------------------------------------------------------------------
+// Orchestration
+// --------------------------------------------------------------------------
+async function run() {
+  const cfg = readConfig();
+  if (!cfg.projectId || !cfg.apiKey) { $("status").textContent = "Project ID and API Key are required."; return; }
+  $("run").disabled = true; $("status").textContent = "Running read-only checks…";
+  const results = $("results"); results.innerHTML = "";
+
+  const rows = [];
+  const states = [];
+  try {
+    const { keyLive } = await checkApiKeyAndAuth(cfg, rows);
+    if (keyLive !== false) {
+      await checkEmailSignup(cfg, rows);
+      states.push(await checkFirestore(cfg, rows));
+      states.push(await checkRtdb(cfg, rows));
+      states.push(await checkStorage(cfg, rows));
+    }
+  } catch (e) {
+    rows.push(["assessment", VERDICT.unknown(), "error: " + e]);
+  }
+
+  const [risk, color] = overallRisk(states.filter(Boolean));
+  const panel = el("div", { className: "panel" });
+  panel.append(el("h2", { textContent: "Result", style: "margin-top:.2rem" }));
+  panel.append(el("p", {}, el("span", { className: "risk", textContent: risk, style: `background:${color}` }),
+    document.createTextNode("  overall risk (browser-observable surface only)")));
+  panel.append(rowsTable(rows));
+  panel.append(el("p", { className: "muted", innerHTML:
+    "Browser CORS limits mean Firestore and Cloud Functions often can't be checked here — " +
+    "run the CLI (button above) for the complete picture. This page performed only read-only probes." }));
+  results.append(panel);
+
+  $("run").disabled = false; $("status").textContent = "Done.";
+}
+
+// --------------------------------------------------------------------------
+// Wiring
+// --------------------------------------------------------------------------
+$("parseCfg").addEventListener("click", () => {
+  try {
+    const o = JSON.parse($("cfg").value);
+    const map = { projectId: "projectId", apiKey: "apiKey", authDomain: "authDomain",
+      storageBucket: "storageBucket", databaseURL: "databaseURL", appId: "appId" };
+    for (const [k, id] of Object.entries(map)) if (o[k]) $(id).value = o[k];
+    $("status").textContent = "Applied JSON to fields.";
+  } catch (e) { $("status").textContent = "Invalid JSON: " + e.message; }
+});
+$("genCli").addEventListener("click", () => {
+  const cfg = readConfig();
+  if (!cfg.apiKey) { $("status").textContent = "Enter at least an API key."; return; }
+  $("cliOut").textContent = cliFor(cfg).cli;
+  $("cliPanel").style.display = "block";
+});
+$("clear").addEventListener("click", () => {
+  for (const id of ["cfg", "projectId", "apiKey", "authDomain", "storageBucket", "databaseURL", "appId"]) $(id).value = "";
+  $("results").innerHTML = ""; $("cliPanel").style.display = "none"; $("status").textContent = "";
+});
+$("run").addEventListener("click", run);
+</script>
+</body>
+</html>

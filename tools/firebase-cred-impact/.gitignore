@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Assessment output (may contain project-specific findings/evidence)
+firebase-assessment/
+assessment-out/
+out/
+*.log
+
+# Local secrets & real sample outputs — NEVER commit these
+firebaseConfig.json
+firebaseConfig.local.json
+*.secret.json
+secrets/
+sample-output/
+.env
+.env.*

@@ -11,3 +11,12 @@ firebase-assessment/
 assessment-out/
 out/
 *.log
+
+# Local secrets & real sample outputs — NEVER commit these
+firebaseConfig.json
+firebaseConfig.local.json
+*.secret.json
+secrets/
+sample-output/
+.env
+.env.*

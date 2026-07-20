@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "firebase-impact-tool"
+version = "1.0.0"
+description = "Read-only impact assessment tool for leaked/exposed Firebase credentials (defensive security)."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "Product Security" }]
+keywords = ["firebase", "security", "credential-exposure", "assessment", "defensive"]
+
+dependencies = [
+    "typer>=0.12.0",
+    "httpx>=0.27.0",
+    "rich>=13.7.0",
+    "pydantic>=2.7.0",
+]
+
+[project.scripts]
+firebase-impact = "firebase_impact.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["firebase_impact*"]
+
+[tool.setuptools.package-data]
+firebase_impact = ["templates/*.html"]

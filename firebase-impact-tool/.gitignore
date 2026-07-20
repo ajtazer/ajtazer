@@ -1,0 +1,13 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Assessment output (may contain project-specific findings/evidence)
+firebase-assessment/
+assessment-out/
+out/
+*.log

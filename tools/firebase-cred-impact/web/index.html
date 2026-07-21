@@ -29,6 +29,7 @@
   .panel { background: var(--panel); border: 1px solid var(--border);
            border-radius: 12px; padding: 1rem 1.15rem; margin: 1rem 0; }
   .banner { border-left: 4px solid var(--accent); }
+  .banner.danger { border-left-color: var(--bad); }
   label { display: block; font-size: .82rem; color: var(--muted); margin: .55rem 0 .2rem; }
   input, textarea {
     width: 100%; background: var(--code); color: var(--fg);
@@ -44,6 +45,7 @@
     padding: .6rem 1.1rem; font-size: .92rem; font-weight: 600; cursor: pointer;
   }
   button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--border); }
+  button.danger { background: var(--bad); }
   button:disabled { opacity: .5; cursor: not-allowed; }
   table { border-collapse: collapse; width: 100%; margin-top: .4rem; }
   th, td { border: 1px solid var(--border); padding: .45rem .6rem; text-align: left;
@@ -53,6 +55,7 @@
          font-size: .74rem; font-weight: 700; }
   .t-ok { background: color-mix(in srgb, var(--ok) 25%, transparent); color: var(--ok); }
   .t-bad { background: color-mix(in srgb, var(--bad) 22%, transparent); color: var(--bad); }
+  .t-crit { background: var(--bad); color: #fff; }
   .t-warn { background: color-mix(in srgb, var(--warn) 25%, transparent); color: color-mix(in srgb, var(--warn) 75%, #000); }
   .t-info { background: color-mix(in srgb, var(--info) 22%, transparent); color: var(--info); }
   .t-skip { background: color-mix(in srgb, var(--muted) 22%, transparent); color: var(--muted); }
@@ -65,22 +68,38 @@
   summary { cursor: pointer; color: var(--muted); font-size: .82rem; }
   .cli { margin-top: .4rem; }
   a { color: var(--accent); }
+  /* Inline checkbox rows (opt-in mutating probes + consent). */
+  .chk { display: flex; align-items: flex-start; gap: .5rem; color: var(--fg);
+         font-size: .88rem; margin: .5rem 0 0; cursor: pointer; }
+  .chk input { width: auto; margin-top: .18rem; flex: 0 0 auto; }
+  .chk.strong { font-weight: 600; }
+  /* Disclaimer modal */
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.62);
+                    display: flex; align-items: center; justify-content: center;
+                    padding: 1rem; z-index: 50; }
+  .modal { background: var(--panel); border: 1px solid var(--border);
+           border-radius: 12px; padding: 1.2rem 1.35rem; max-width: 580px; width: 100%; }
+  .modal h2 { margin-top: 0; color: var(--bad); }
+  .modal ul { margin: .4rem 0 .8rem; padding-left: 1.1rem; font-size: .88rem; }
+  .modal li { margin: .2rem 0; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>Firebase Credential Impact — Web Assessor</h1>
-  <p class="lead">Read-only, client-side impact check for an exposed Firebase config.
+  <p class="lead">Client-side impact check for an exposed Firebase config.
      Runs entirely in your browser; nothing is sent anywhere except the target
      project's own public endpoints.</p>
 
   <div class="panel banner">
-    <strong>Safe &amp; read-only.</strong> This page never creates, modifies, or
-    deletes anything (no <code>--active</code> / <code>--storage-write</code>
-    equivalents). Some Google endpoints block cross-origin browser requests
-    (CORS); those checks degrade gracefully and show the equivalent CLI command.
-    <strong>Do not paste credentials you are not authorized to assess</strong>,
-    and never commit real values.
+    <strong>Read-only by default.</strong> With no options ticked, this page never
+    creates, modifies, or deletes anything. The optional <code>--active</code> and
+    <code>--storage-write</code> probes below are <strong>off unless you enable them
+    and accept an authorization disclaimer</strong>; each creates a single disposable,
+    clearly-labeled resource and deletes it immediately. Some Google endpoints block
+    cross-origin browser requests (CORS); those checks degrade gracefully and show the
+    equivalent CLI command. <strong>Do not paste credentials you are not authorized to
+    assess</strong>, and never commit real values.
   </div>
 
   <div class="panel">
@@ -98,8 +117,18 @@
       <div><label for="appId">App ID</label><input id="appId" autocomplete="off" spellcheck="false" placeholder="1:123:web:abc"></div>
     </div>
 
+    <label style="margin-top:.9rem">Mutating probes (authorized engagements only)</label>
+    <label class="chk"><input type="checkbox" id="active">
+      <span><strong>Active</strong> — create then immediately delete a disposable auth
+      account, Realtime Database node, and Firestore document to measure
+      <em>write</em> access (equivalent to <code>--active</code>).</span></label>
+    <label class="chk"><input type="checkbox" id="storageWrite">
+      <span><strong>Storage upload/delete</strong> — upload then delete a single
+      disposable object to measure Storage write access (equivalent to
+      <code>--storage-write</code>).</span></label>
+
     <div class="row">
-      <button id="run" type="button">Run read-only browser checks</button>
+      <button id="run" type="button">Run browser checks</button>
       <button class="secondary" id="genCli" type="button">Show equivalent CLI command</button>
       <button class="secondary" id="clear" type="button">Clear</button>
       <span class="muted" id="status"></span>
@@ -122,6 +151,25 @@
   </p>
 </div>
 
+<!-- Authorization disclaimer modal — shown before any mutating probe runs. -->
+<div id="modal" class="modal-backdrop" style="display:none" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal">
+    <h2 id="modalTitle">⚠ Authorization required</h2>
+    <p>You enabled <strong>mutating probes</strong>. To measure write access this page will
+       <strong>create and then immediately delete</strong> disposable, clearly-labeled resources
+       on the target project:</p>
+    <ul id="modalList"></ul>
+    <p class="muted">Every probe cleans up after itself, but any write leaves audit-log traces on the
+       target. Browser CORS may block some write probes; those degrade to the equivalent CLI command.</p>
+    <label class="chk strong"><input type="checkbox" id="agree">
+      <span>I am authorized to perform write testing against this project and accept responsibility for these actions.</span></label>
+    <div class="row">
+      <button id="agreeProceed" class="danger" type="button" disabled>Proceed with mutating probes</button>
+      <button class="secondary" id="agreeCancel" type="button">Cancel</button>
+    </div>
+  </div>
+</div>
+
 <script>
 "use strict";
 
@@ -135,6 +183,7 @@ const el = (tag, props = {}, ...kids) => {
   return n;
 };
 const tag = (text, cls) => el("span", { className: "tag " + cls, textContent: text });
+const rand = () => Math.random().toString(36).slice(2, 10);
 
 function readConfig() {
   return {
@@ -167,6 +216,7 @@ const errCode = (body) => (body && body.error && body.error.message) || null;
 // --------------------------------------------------------------------------
 const VERDICT = {
   accessible: () => tag("accessible", "t-bad"),
+  accessible_write: () => tag("WRITABLE", "t-crit"),
   denied: () => tag("denied", "t-ok"),
   auth_required: () => tag("auth required", "t-ok"),
   not_found: () => tag("not found", "t-info"),
@@ -178,6 +228,7 @@ const VERDICT = {
   disabled: () => tag("disabled", "t-ok"),
   live: () => tag("LIVE", "t-bad"),
   invalid: () => tag("invalid/revoked", "t-ok"),
+  cleaned: () => tag("created+deleted", "t-crit"),
 };
 
 function rowsTable(rows) {
@@ -199,9 +250,10 @@ function detailNode(detail) {
 }
 
 // --------------------------------------------------------------------------
-// Checks (all strictly read-only)
+// Read-only checks
 // --------------------------------------------------------------------------
 const ITK = "https://identitytoolkit.googleapis.com/v1";
+const FBSTORAGE = "https://firebasestorage.googleapis.com/v0/b";
 
 async function checkApiKeyAndAuth(cfg, rows) {
   // Liveness + provider discovery via createAuthUri (read-only lookup, CORS-ok).
@@ -232,49 +284,52 @@ async function checkEmailSignup(cfg, rows) {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ returnSecureToken: true }),
   });
-  if (r.blocked) { rows.push(["Email/password sign-up", VERDICT.blocked(), cliFor(cfg)]); return; }
+  if (r.blocked) { rows.push(["Email/password sign-up", VERDICT.blocked(), cliFor(cfg)]); return null; }
   const code = errCode(r.body);
-  if (["OPERATION_NOT_ALLOWED", "ADMIN_ONLY_OPERATION", "PASSWORD_LOGIN_DISABLED"].includes(code))
-    rows.push(["Email/password sign-up", VERDICT.disabled(), `operation not allowed (${code})`]);
-  else if (["MISSING_EMAIL", "MISSING_PASSWORD", "INVALID_EMAIL", null].includes(code))
-    rows.push(["Email/password sign-up", VERDICT.enabled(), "endpoint accepts sign-up (dry probe; no account created)"]);
-  else rows.push(["Email/password sign-up", VERDICT.unknown(), `code ${code}`]);
+  if (["OPERATION_NOT_ALLOWED", "ADMIN_ONLY_OPERATION", "PASSWORD_LOGIN_DISABLED"].includes(code)) {
+    rows.push(["Email/password sign-up", VERDICT.disabled(), `operation not allowed (${code})`]); return "denied";
+  }
+  if (["MISSING_EMAIL", "MISSING_PASSWORD", "INVALID_EMAIL", null].includes(code)) {
+    rows.push(["Email/password sign-up", VERDICT.enabled(), "endpoint accepts sign-up (dry probe; no account created)"]); return "reachable";
+  }
+  rows.push(["Email/password sign-up", VERDICT.unknown(), `code ${code}`]); return "unknown";
 }
 
 async function checkRtdb(cfg, rows) {
-  if (!cfg.databaseURL) { rows.push(["Realtime Database read", VERDICT.not_enabled(), "no databaseURL provided"]); return null; }
+  if (!cfg.databaseURL) { rows.push(["Realtime Database read", VERDICT.not_enabled(), "no databaseURL provided"]); return { state: null }; }
   const base = cfg.databaseURL.replace(/\/+$/, "");
   const r = await fetchJson(`${base}/.json?shallow=true`); // keys only, never data
-  if (r.blocked) { rows.push(["Realtime Database read", VERDICT.blocked(), cliFor(cfg)]); return null; }
-  if (r.status === 200) { rows.push(["Realtime Database read (public)", VERDICT.accessible(), "unauthenticated shallow read succeeded"]); return "accessible"; }
-  if (r.status === 401) { rows.push(["Realtime Database read", VERDICT.auth_required(), "requires auth"]); return "auth_required"; }
-  if (r.status === 403) { rows.push(["Realtime Database read", VERDICT.denied(), "denied by rules"]); return "denied"; }
-  if (r.status === 404) { rows.push(["Realtime Database", VERDICT.not_found(), "database not found at URL"]); return "not_found"; }
-  rows.push(["Realtime Database read", VERDICT.unknown(), `status ${r.status}`]); return "unknown";
+  if (r.blocked) { rows.push(["Realtime Database read", VERDICT.blocked(), cliFor(cfg)]); return { state: null, base }; }
+  if (r.status === 200) { rows.push(["Realtime Database read (public)", VERDICT.accessible(), "unauthenticated shallow read succeeded"]); return { state: "accessible", base }; }
+  if (r.status === 401) { rows.push(["Realtime Database read", VERDICT.auth_required(), "requires auth"]); return { state: "auth_required", base }; }
+  if (r.status === 403) { rows.push(["Realtime Database read", VERDICT.denied(), "denied by rules"]); return { state: "denied", base }; }
+  if (r.status === 404) { rows.push(["Realtime Database", VERDICT.not_found(), "database not found at URL"]); return { state: "not_found" }; }
+  rows.push(["Realtime Database read", VERDICT.unknown(), `status ${r.status}`]); return { state: "unknown", base };
 }
 
 async function checkStorage(cfg, rows) {
   const buckets = [cfg.storageBucket, `${cfg.projectId}.appspot.com`, `${cfg.projectId}.firebasestorage.app`]
     .filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
   for (const bucket of buckets) {
-    const r = await fetchJson(`https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(bucket)}/o?maxResults=1`);
-    if (r.blocked) { rows.push([`Storage listing (${bucket})`, VERDICT.blocked(), cliFor(cfg)]); return null; }
+    const r = await fetchJson(`${FBSTORAGE}/${encodeURIComponent(bucket)}/o?maxResults=1`);
+    if (r.blocked) { rows.push([`Storage listing (${bucket})`, VERDICT.blocked(), cliFor(cfg)]); return { state: null }; }
     if (r.status === 404) continue; // wrong bucket name; try next
-    if (r.status === 200) { rows.push([`Storage listing (${bucket})`, VERDICT.accessible(), "public object listing permitted"]); return "accessible"; }
-    if (r.status === 401) { rows.push([`Storage (${bucket})`, VERDICT.auth_required(), "listing requires auth"]); return "auth_required"; }
-    if (r.status === 403) { rows.push([`Storage (${bucket})`, VERDICT.denied(), "listing denied by rules (bucket exists)"]); return "denied"; }
-    rows.push([`Storage (${bucket})`, VERDICT.unknown(), `status ${r.status}`]); return "unknown";
+    if (r.status === 200) { rows.push([`Storage listing (${bucket})`, VERDICT.accessible(), "public object listing permitted"]); return { state: "accessible", bucket }; }
+    if (r.status === 401) { rows.push([`Storage (${bucket})`, VERDICT.auth_required(), "listing requires auth"]); return { state: "auth_required", bucket }; }
+    if (r.status === 403) { rows.push([`Storage (${bucket})`, VERDICT.denied(), "listing denied by rules (bucket exists)"]); return { state: "denied", bucket }; }
+    rows.push([`Storage (${bucket})`, VERDICT.unknown(), `status ${r.status}`]); return { state: "unknown", bucket };
   }
   rows.push(["Cloud Storage", VERDICT.not_found(), "no reachable bucket (tried appspot.com & firebasestorage.app)"]);
-  return "not_found";
+  return { state: "not_found" };
 }
 
 async function checkFirestore(cfg, rows) {
-  // Firestore's REST endpoint frequently lacks CORS headers for browsers; attempt
-  // a single non-existent-document read and degrade to CLI if blocked.
+  // Probe a specific (nonexistent) document, not the bare /documents root: the
+  // root-list endpoint returns Google's generic 404 HTML page for healthy
+  // projects. A specific-document GET is CORS-degradable and classifies cleanly.
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/(default)/documents/impact_probe_col/impact_probe_x?key=${encodeURIComponent(cfg.apiKey)}`;
   const r = await fetchJson(url);
-  if (r.blocked) { rows.push(["Firestore read", VERDICT.blocked(), cliFor(cfg)]); return null; }
+  if (r.blocked) { rows.push(["Firestore read", VERDICT.blocked(), cliFor(cfg)]); return "blocked"; }
   if (r.status === 200) { rows.push(["Firestore read (public)", VERDICT.accessible(), "unauthenticated document read succeeded"]); return "accessible"; }
   if (r.status === 401) { rows.push(["Firestore read", VERDICT.auth_required(), "requires auth"]); return "auth_required"; }
   if (r.status === 403) { rows.push(["Firestore read", VERDICT.denied(), "denied by rules"]); return "denied"; }
@@ -283,9 +338,124 @@ async function checkFirestore(cfg, rows) {
 }
 
 // --------------------------------------------------------------------------
+// Mutating probes (only after explicit consent). Each creates one disposable,
+// clearly-named resource and deletes it immediately.
+// --------------------------------------------------------------------------
+async function probeAuthActive(cfg, rows) {
+  // Attempt to actually create a throwaway account, confirming self-service
+  // sign-up, then delete it with the returned idToken so nothing is left behind.
+  const email = `impact-probe-${rand()}@example.com`;
+  const password = `Ip-${rand()}${rand()}!9`;
+  const r = await fetchJson(`${ITK}/accounts:signUp?key=${encodeURIComponent(cfg.apiKey)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password, returnSecureToken: true }),
+  });
+  if (r.blocked) { rows.push(["Email/password sign-up (active)", VERDICT.blocked(), cliFor(cfg)]); return null; }
+  const code = errCode(r.body);
+  if (r.status === 200 && r.body && r.body.idToken) {
+    await deleteAccount(cfg, r.body.idToken);
+    rows.push(["Email/password sign-up (active)", VERDICT.cleaned(),
+      "self-service account CREATED then deleted — signup is open"]);
+    return "accessible-write";
+  }
+  if (["OPERATION_NOT_ALLOWED", "ADMIN_ONLY_OPERATION", "PASSWORD_LOGIN_DISABLED"].includes(code)) {
+    rows.push(["Email/password sign-up (active)", VERDICT.disabled(), `operation not allowed (${code})`]); return "denied";
+  }
+  rows.push(["Email/password sign-up (active)", VERDICT.unknown(), `status ${r.status}${code ? " / " + code : ""}`]); return "unknown";
+}
+
+async function probeAnonAuthActive(cfg, rows) {
+  const r = await fetchJson(`${ITK}/accounts:signUp?key=${encodeURIComponent(cfg.apiKey)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ returnSecureToken: true }),
+  });
+  if (r.blocked) { rows.push(["Anonymous auth (active)", VERDICT.blocked(), cliFor(cfg)]); return null; }
+  const code = errCode(r.body);
+  if (r.status === 200 && r.body && r.body.idToken) {
+    await deleteAccount(cfg, r.body.idToken);
+    rows.push(["Anonymous auth (active)", VERDICT.cleaned(), "anonymous account CREATED then deleted — anon sign-in is open"]);
+    return "accessible-write";
+  }
+  if (["OPERATION_NOT_ALLOWED", "ADMIN_ONLY_OPERATION"].includes(code)) {
+    rows.push(["Anonymous auth (active)", VERDICT.disabled(), `operation not allowed (${code})`]); return "denied";
+  }
+  rows.push(["Anonymous auth (active)", VERDICT.unknown(), `status ${r.status}${code ? " / " + code : ""}`]); return "unknown";
+}
+
+async function deleteAccount(cfg, idToken) {
+  // Best-effort cleanup of a probe account we just created.
+  await fetchJson(`${ITK}/accounts:delete?key=${encodeURIComponent(cfg.apiKey)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ idToken }),
+  });
+}
+
+async function probeRtdbWrite(cfg, base, rows) {
+  if (!base) return null;
+  const path = `impact_assessment_probe/${rand()}`;
+  const url = `${base}/${path}.json`;
+  const r = await fetchJson(url, {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ _note: "authorized security assessment probe — safe to delete" }),
+  });
+  if (r.blocked) { rows.push(["Realtime Database write (active)", VERDICT.blocked(), cliFor(cfg)]); return null; }
+  if (r.status === 200) {
+    await fetchJson(url, { method: "DELETE" });
+    rows.push(["Realtime Database write (active)", VERDICT.accessible_write(), "PUBLIC write succeeded — node written then deleted"]);
+    return "accessible-write";
+  }
+  if (r.status === 401) { rows.push(["Realtime Database write (active)", VERDICT.auth_required(), "write requires auth"]); return "auth_required"; }
+  if (r.status === 403) { rows.push(["Realtime Database write (active)", VERDICT.denied(), "write denied by rules"]); return "denied"; }
+  rows.push(["Realtime Database write (active)", VERDICT.unknown(), `status ${r.status}`]); return "unknown";
+}
+
+async function probeFirestoreWrite(cfg, readState, rows) {
+  // Firestore's REST write endpoint is frequently CORS-blocked from browsers;
+  // degrade to the CLI when so. We only attempt it if the read probe reached
+  // Firestore (i.e. it is provisioned).
+  if (readState === "blocked") { rows.push(["Firestore write (active)", VERDICT.blocked(), cliFor(cfg)]); return null; }
+  const docId = `impact_probe_${rand()}`;
+  const base = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/(default)/documents/impact_assessment_probe`;
+  const r = await fetchJson(`${base}?documentId=${docId}&key=${encodeURIComponent(cfg.apiKey)}`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ fields: { _note: { stringValue: "authorized security assessment probe — safe to delete" } } }),
+  });
+  if (r.blocked) { rows.push(["Firestore write (active)", VERDICT.blocked(), cliFor(cfg)]); return null; }
+  if (r.status === 200) {
+    await fetchJson(`${base}/${docId}?key=${encodeURIComponent(cfg.apiKey)}`, { method: "DELETE" });
+    rows.push(["Firestore write (active)", VERDICT.accessible_write(), "PUBLIC write succeeded — document created then deleted"]);
+    return "accessible-write";
+  }
+  if (r.status === 401) { rows.push(["Firestore write (active)", VERDICT.auth_required(), "write requires auth"]); return "auth_required"; }
+  if (r.status === 403) { rows.push(["Firestore write (active)", VERDICT.denied(), "write denied by rules"]); return "denied"; }
+  if (r.status === 404) { rows.push(["Firestore write (active)", VERDICT.not_enabled(), "database not provisioned"]); return "not_enabled"; }
+  rows.push(["Firestore write (active)", VERDICT.unknown(), `status ${r.status}`]); return "unknown";
+}
+
+async function probeStorageWrite(cfg, bucket, rows) {
+  // Storage upload endpoint is often CORS-blocked from a browser; degrade to CLI.
+  if (!bucket) return null;
+  const obj = `impact_assessment_probe_${rand()}.txt`;
+  const upUrl = `${FBSTORAGE}/${encodeURIComponent(bucket)}/o?name=${encodeURIComponent(obj)}`;
+  const r = await fetchJson(upUrl, {
+    method: "POST", headers: { "Content-Type": "text/plain" },
+    body: "authorized security assessment probe - safe to delete",
+  });
+  if (r.blocked) { rows.push([`Storage upload (${bucket})`, VERDICT.blocked(), cliFor(cfg)]); return null; }
+  if (r.status === 200) {
+    await fetchJson(`${FBSTORAGE}/${encodeURIComponent(bucket)}/o/${encodeURIComponent(obj)}`, { method: "DELETE" });
+    rows.push([`Storage upload/delete (${bucket})`, VERDICT.accessible_write(), "PUBLIC upload succeeded — object written then deleted"]);
+    return "accessible-write";
+  }
+  if (r.status === 401) { rows.push([`Storage upload (${bucket})`, VERDICT.auth_required(), "upload requires auth"]); return "auth_required"; }
+  if (r.status === 403) { rows.push([`Storage upload (${bucket})`, VERDICT.denied(), "upload denied by rules"]); return "denied"; }
+  rows.push([`Storage upload (${bucket})`, VERDICT.unknown(), `status ${r.status}`]); return "unknown";
+}
+
+// --------------------------------------------------------------------------
 // CLI command generation
 // --------------------------------------------------------------------------
-function cliFor(cfg) {
+function cliFor(cfg, opts = {}) {
   const parts = ["firebase-impact assess"];
   if (cfg.projectId) parts.push(`-p ${cfg.projectId}`);
   parts.push(`-k ${cfg.apiKey || "AIzaSy..."}`);
@@ -293,6 +463,8 @@ function cliFor(cfg) {
   if (cfg.storageBucket) parts.push(`--storage-bucket ${cfg.storageBucket}`);
   if (cfg.authDomain) parts.push(`--auth-domain ${cfg.authDomain}`);
   if (cfg.appId) parts.push(`--app-id ${cfg.appId}`);
+  if (opts.active) parts.push("--active");
+  if (opts.storageWrite) parts.push("--storage-write");
   parts.push("-o ./assessment-out");
   return { cli: parts.join(" \\\n    "), text: "run this in the CLI for the full check" };
 }
@@ -310,12 +482,51 @@ function overallRisk(states) {
 }
 
 // --------------------------------------------------------------------------
+// Consent gate — resolves true only after the operator accepts the disclaimer.
+// --------------------------------------------------------------------------
+function requestConsent(opts) {
+  return new Promise((resolve) => {
+    const list = $("modalList");
+    list.innerHTML = "";
+    if (opts.active) {
+      list.append(el("li", { textContent: "a throwaway authentication account (email + anonymous sign-up)" }));
+      list.append(el("li", { textContent: "a Realtime Database node and a Firestore document" }));
+    }
+    if (opts.storageWrite) list.append(el("li", { textContent: "a Cloud Storage object" }));
+    $("agree").checked = false;
+    $("agreeProceed").disabled = true;
+    $("modal").style.display = "flex";
+
+    const cleanup = () => {
+      $("modal").style.display = "none";
+      $("agree").removeEventListener("change", onToggle);
+      $("agreeProceed").removeEventListener("click", onProceed);
+      $("agreeCancel").removeEventListener("click", onCancel);
+    };
+    const onToggle = () => { $("agreeProceed").disabled = !$("agree").checked; };
+    const onProceed = () => { cleanup(); resolve(true); };
+    const onCancel = () => { cleanup(); resolve(false); };
+    $("agree").addEventListener("change", onToggle);
+    $("agreeProceed").addEventListener("click", onProceed);
+    $("agreeCancel").addEventListener("click", onCancel);
+  });
+}
+
+// --------------------------------------------------------------------------
 // Orchestration
 // --------------------------------------------------------------------------
 async function run() {
   const cfg = readConfig();
   if (!cfg.projectId || !cfg.apiKey) { $("status").textContent = "Project ID and API Key are required."; return; }
-  $("run").disabled = true; $("status").textContent = "Running read-only checks…";
+
+  const opts = { active: $("active").checked, storageWrite: $("storageWrite").checked };
+  if (opts.active || opts.storageWrite) {
+    const consented = await requestConsent(opts);
+    if (!consented) { $("status").textContent = "Mutating run cancelled — no probes were performed."; return; }
+  }
+
+  $("run").disabled = true;
+  $("status").textContent = opts.active || opts.storageWrite ? "Running checks (mutating probes enabled)…" : "Running read-only checks…";
   const results = $("results"); results.innerHTML = "";
 
   const rows = [];
@@ -323,10 +534,25 @@ async function run() {
   try {
     const { keyLive } = await checkApiKeyAndAuth(cfg, rows);
     if (keyLive !== false) {
-      await checkEmailSignup(cfg, rows);
-      states.push(await checkFirestore(cfg, rows));
-      states.push(await checkRtdb(cfg, rows));
-      states.push(await checkStorage(cfg, rows));
+      // Authentication
+      if (opts.active) {
+        states.push(await probeAuthActive(cfg, rows));
+        states.push(await probeAnonAuthActive(cfg, rows));
+      } else {
+        states.push(await checkEmailSignup(cfg, rows));
+      }
+      // Firestore
+      const fsRead = await checkFirestore(cfg, rows);
+      states.push(fsRead);
+      if (opts.active) states.push(await probeFirestoreWrite(cfg, fsRead, rows));
+      // Realtime Database
+      const rtdb = await checkRtdb(cfg, rows);
+      states.push(rtdb.state);
+      if (opts.active && rtdb.state && rtdb.state !== "not_found") states.push(await probeRtdbWrite(cfg, rtdb.base, rows));
+      // Storage
+      const storage = await checkStorage(cfg, rows);
+      states.push(storage.state);
+      if (opts.storageWrite && storage.bucket) states.push(await probeStorageWrite(cfg, storage.bucket, rows));
     }
   } catch (e) {
     rows.push(["assessment", VERDICT.unknown(), "error: " + e]);
@@ -338,9 +564,10 @@ async function run() {
   panel.append(el("p", {}, el("span", { className: "risk", textContent: risk, style: `background:${color}` }),
     document.createTextNode("  overall risk (browser-observable surface only)")));
   panel.append(rowsTable(rows));
-  panel.append(el("p", { className: "muted", innerHTML:
-    "Browser CORS limits mean Firestore and Cloud Functions often can't be checked here — " +
-    "run the CLI (button above) for the complete picture. This page performed only read-only probes." }));
+  const note = (opts.active || opts.storageWrite)
+    ? "Mutating probes ran: each created resource was deleted immediately. Browser CORS may block Firestore/Storage writes — those degrade to the CLI command shown inline."
+    : "Browser CORS limits mean Firestore and Cloud Functions often can't be checked here — run the CLI (button above) for the complete picture. This page performed only read-only probes.";
+  panel.append(el("p", { className: "muted", textContent: note }));
   results.append(panel);
 
   $("run").disabled = false; $("status").textContent = "Done.";
@@ -361,11 +588,12 @@ $("parseCfg").addEventListener("click", () => {
 $("genCli").addEventListener("click", () => {
   const cfg = readConfig();
   if (!cfg.apiKey) { $("status").textContent = "Enter at least an API key."; return; }
-  $("cliOut").textContent = cliFor(cfg).cli;
+  $("cliOut").textContent = cliFor(cfg, { active: $("active").checked, storageWrite: $("storageWrite").checked }).cli;
   $("cliPanel").style.display = "block";
 });
 $("clear").addEventListener("click", () => {
   for (const id of ["cfg", "projectId", "apiKey", "authDomain", "storageBucket", "databaseURL", "appId"]) $(id).value = "";
+  $("active").checked = false; $("storageWrite").checked = false;
   $("results").innerHTML = ""; $("cliPanel").style.display = "none"; $("status").textContent = "";
 });
 $("run").addEventListener("click", run);

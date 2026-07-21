@@ -118,9 +118,23 @@ Because browsers enforce CORS, some Google endpoints (Identity Toolkit, Realtime
 Database, Cloud Storage, Remote Config) can be checked directly from the page,
 while others (Firestore REST, cross-origin Cloud Functions) may be blocked. When
 a check can't run in the browser, the UI degrades gracefully and shows the
-**equivalent CLI command** to run instead. The web UI is strictly read-only —
-it never performs mutating (`--active` / `--storage-write`) probes and never
-stores or transmits the entered key beyond the live checks.
+**equivalent CLI command** to run instead.
+
+**Read-only by default.** With no options ticked the page never creates, modifies,
+or deletes anything. Two opt-in checkboxes mirror the CLI's mutating flags:
+
+- **Active** (`--active`) — creates then immediately deletes a disposable auth
+  account (email + anonymous sign-up), a Realtime Database node, and a Firestore
+  document to measure *write* access.
+- **Storage upload/delete** (`--storage-write`) — uploads then deletes a single
+  disposable object.
+
+Ticking either one and pressing **Run** opens an **authorization disclaimer** that
+must be explicitly accepted before any write is attempted; cancelling performs no
+probes. Every mutating probe cleans up the resource it created. Browser CORS still
+blocks some write endpoints (Firestore/Storage), and those degrade to the
+equivalent CLI command. The key entered on the page is never stored or transmitted
+anywhere except the target project's own public endpoints during the live checks.
 
 ---
 

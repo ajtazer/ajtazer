@@ -35,33 +35,16 @@ async def run(ctx: PhaseContext) -> PhaseResult:
     key = ctx.config.api_key
     docs_base = f"{_BASE}/projects/{project}/databases/(default)/documents"
 
-    # -- Enablement -------------------------------------------------------- #
-    root = await ctx.client.get(
-        docs_base,
-        params={"key": key, "pageSize": 1},
-        phase=PHASE_NAME,
-        description="Firestore enablement / root access probe (pageSize=1)",
-    )
-    if root.status_code == 404 and "database" in root.text().lower():
-        result.states["enabled"] = AccessState.NOT_ENABLED
-        result.findings["enabled"] = False
-        result.notes.append(
-            "Firestore does not appear to be provisioned for this project."
-        )
-        return result
-    result.findings["enabled"] = True
-    result.states["enabled"] = AccessState.ACCESSIBLE
-
-    # -- Read posture ------------------------------------------------------ #
-    read_state = _classify(root.status_code)
-    result.states["read"] = read_state
-    result.findings["unauthenticated_read"] = read_state.value
-    result.notes.append(
-        f"Unauthenticated read of documents root => {read_state.value}."
-    )
-
-    # Also try a single non-existent document to distinguish "denied" from
-    # "allowed but empty" without listing anything.
+    # -- Enablement + read posture ---------------------------------------- #
+    # Probe a single, near-certainly-nonexistent *document* rather than the bare
+    # `/documents` collection root. The root-list endpoint returns Google's
+    # generic 404 HTML error page for perfectly healthy projects (its boilerplate
+    # even contains the word "database"), which previously produced a false
+    # "Firestore not provisioned" verdict. A specific-document GET instead returns
+    # a structured Firestore API response we can classify unambiguously:
+    #   200 -> public read | 401 -> auth required | 403 -> denied by rules
+    #   404 (document absent) -> reachable, rules permit the read
+    #   404 (database absent) -> Firestore genuinely not provisioned
     probe_doc = f"{docs_base}/impact_probe_col/impact_probe_{secrets.token_hex(4)}"
     single = await ctx.client.get(
         probe_doc,
@@ -69,7 +52,38 @@ async def run(ctx: PhaseContext) -> PhaseResult:
         phase=PHASE_NAME,
         description="Firestore single-document read probe (nonexistent doc)",
     )
-    result.findings["single_document_probe"] = _classify(single.status_code).value
+
+    if single.status_code == 404 and _database_absent(single):
+        result.states["enabled"] = AccessState.NOT_ENABLED
+        result.findings["enabled"] = False
+        result.notes.append(
+            "Firestore does not appear to be provisioned for this project."
+        )
+        return result
+
+    if single.status_code is None:
+        # Transport failure — we cannot conclude anything about enablement.
+        result.states["enabled"] = AccessState.UNKNOWN
+        result.findings["enabled"] = "unknown"
+        result.notes.append(
+            "Firestore enablement could not be determined (transport error)."
+        )
+        return result
+
+    result.findings["enabled"] = True
+    result.states["enabled"] = AccessState.ACCESSIBLE
+
+    read_state = _classify(single.status_code)
+    result.states["read"] = read_state
+    result.findings["unauthenticated_read"] = read_state.value
+    result.findings["single_document_probe"] = read_state.value
+    if read_state is AccessState.NOT_FOUND:
+        result.notes.append(
+            "Unauthenticated document read reached Firestore (probe doc absent); "
+            "rules did not deny the read."
+        )
+    else:
+        result.notes.append(f"Unauthenticated document read => {read_state.value}.")
 
     # -- Write posture ----------------------------------------------------- #
     if not ctx.active:
@@ -117,6 +131,26 @@ async def _probe_write(ctx: PhaseContext, docs_base: str) -> AccessState:
         )
         logger.info("Firestore write probe succeeded and was cleaned up.")
     return state
+
+
+def _database_absent(resp) -> bool:
+    """True only when a 404 specifically means the Firestore database is not provisioned.
+
+    Firestore returns 404 both for "the requested document does not exist" (a
+    reachable, healthy database) and for "the (default) database does not exist for
+    this project" (Firestore never enabled). Only the latter should suppress the
+    read/write probes, so we inspect the structured error message to tell them
+    apart rather than treating every 404 as "not enabled".
+    """
+    body = resp.json()
+    message = ""
+    if isinstance(body, dict):
+        message = str((body.get("error") or {}).get("message", ""))
+    message = (message or resp.text()).lower()
+    # e.g. "The database (default) does not exist for project ..."
+    return "database" in message and (
+        "does not exist" in message or "has not been" in message
+    )
 
 
 def _classify(status: int | None) -> AccessState:

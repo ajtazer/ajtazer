@@ -25,6 +25,21 @@ def _v(result: PhaseResult, key: str, default: str = "not-tested") -> str:
     return default
 
 
+def _service_default(result: PhaseResult, *enablement_keys: str) -> str:
+    """Honest fallback verdict for a service whose capability probes never ran.
+
+    When a phase short-circuits — Firestore not provisioned, no Realtime Database
+    URL, no reachable Storage bucket — its per-capability states are never set. The
+    matrix should then report *why* (``not_enabled`` / ``not_found``) instead of the
+    bare ``not-tested``, which misleadingly implies the test was merely skipped.
+    """
+    for key in enablement_keys:
+        state = result.states.get(key)
+        if state in (AccessState.NOT_ENABLED, AccessState.NOT_FOUND, AccessState.ERROR):
+            return state.value
+    return "not-tested"
+
+
 def build(
     auth: PhaseResult,
     firestore: PhaseResult,
@@ -40,19 +55,23 @@ def build(
     public_fns = [f for f in fn_list if f.get("state") == AccessState.ACCESSIBLE.value]
     auth_fns = [f for f in fn_list if f.get("authentication_required")]
 
+    firestore_na = _service_default(firestore, "enabled")
+    rtdb_na = _service_default(rtdb, "available")
+    storage_na = _service_default(storage, "accessible")
+
     matrix: dict[str, dict[str, str]] = {
         "Firestore": {
-            "Read": _v(firestore, "read"),
-            "Write": _v(firestore, "write"),
+            "Read": _v(firestore, "read", firestore_na),
+            "Write": _v(firestore, "write", firestore_na),
         },
         "Realtime Database": {
-            "Read": _v(rtdb, "read"),
-            "Write": _v(rtdb, "write"),
+            "Read": _v(rtdb, "read", rtdb_na),
+            "Write": _v(rtdb, "write", rtdb_na),
         },
         "Storage": {
-            "Read": _v(storage, "read"),
-            "Upload": _v(storage, "upload"),
-            "Delete": _v(storage, "delete"),
+            "Read": _v(storage, "read", storage_na),
+            "Upload": _v(storage, "upload", storage_na),
+            "Delete": _v(storage, "delete", storage_na),
         },
         "Authentication": {
             "Configuration reachable": _v(auth, "identity_toolkit"),

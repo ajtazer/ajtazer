@@ -70,21 +70,41 @@ def _state_from_probe(value: str) -> AccessState:
 
 
 async def _probe_firestore(ctx: PhaseContext) -> str:
-    """A reachable Firestore project responds to a documents lookup (even if denied)."""
+    """A reachable Firestore project responds to a document lookup (even if denied).
+
+    We probe a specific (nonexistent) document rather than the bare `/documents`
+    collection root: the root-list endpoint returns Google's generic 404 HTML
+    error page for healthy projects, which would misreport Firestore as "not
+    provisioned". A specific-document GET returns a structured API response, so a
+    404 only means "not enabled" when the error message says the database itself
+    is absent.
+    """
     url = (
         f"https://firestore.googleapis.com/v1/projects/{ctx.config.project_id}"
-        "/databases/(default)/documents"
+        "/databases/(default)/documents/impact_probe_col/impact_probe_x"
     )
     resp = await ctx.client.get(
         url,
-        params={"key": ctx.config.api_key, "pageSize": 1},
+        params={"key": ctx.config.api_key},
         phase=PHASE_NAME,
-        description="Firestore reachability probe",
+        description="Firestore reachability probe (single-document GET)",
     )
     if resp.status_code in (200, 401, 403):
         return "enabled/reachable"
     if resp.status_code == 404:
-        return "not enabled (Firestore database not provisioned)"
+        body = resp.json()
+        message = (
+            str((body.get("error") or {}).get("message", ""))
+            if isinstance(body, dict)
+            else ""
+        )
+        message = (message or resp.text()).lower()
+        if "database" in message and (
+            "does not exist" in message or "has not been" in message
+        ):
+            return "not enabled (Firestore database not provisioned)"
+        # Document simply absent — the database is reachable and rules permitted the read.
+        return "enabled/reachable"
     return f"unknown (status={resp.status_code})"
 
 

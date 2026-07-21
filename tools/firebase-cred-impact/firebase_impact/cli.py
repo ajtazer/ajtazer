@@ -226,8 +226,9 @@ def assess(
 
     # Loud, explicit banner about the operating mode so the operator is never
     # surprised by a mutating run.
+    mutating = active or storage_write
     mode = "READ-ONLY"
-    if active or storage_write:
+    if mutating:
         extras = []
         if active:
             extras.append("auth/firestore/rtdb writes")
@@ -238,9 +239,22 @@ def assess(
         Panel(
             f"Mode: [bold]{mode}[/]\nProject: {config.project_id}\nOutput: {out_dir}",
             title="firebase-impact-tool",
-            border_style="magenta",
+            border_style="red" if mutating else "magenta",
         )
     )
+    if mutating:
+        console.print(
+            Panel(
+                "[bold]⚠  MUTATING PROBES ENABLED[/]\n"
+                "This run will [bold]create and immediately delete[/] disposable, clearly-labeled "
+                "resources on the target project to measure write access.\n"
+                "Only proceed if your rules of engagement [bold]explicitly authorize[/] write testing "
+                "against this project. Each probe cleans up after itself, but any write leaves audit-log "
+                "traces on the target.",
+                title="⚠  Authorization required",
+                border_style="bold red",
+            )
+        )
     logger.info("Starting assessment in mode: %s", mode)
 
     try:

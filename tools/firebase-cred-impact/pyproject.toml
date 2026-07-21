@@ -1,16 +1,28 @@
 [build-system]
-requires = ["setuptools>=68", "wheel"]
+requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "firebase-impact-tool"
-version = "1.0.0"
 description = "Read-only impact assessment tool for leaked/exposed Firebase credentials (defensive security)."
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "MIT" }
-authors = [{ name = "Product Security" }]
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Anuj Rawat (Tazer)", email = "ajcoolx619@gmail.com" }]
 keywords = ["firebase", "security", "credential-exposure", "assessment", "defensive"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Environment :: Console",
+    "Intended Audience :: Information Technology",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Typing :: Typed",
+]
+dynamic = ["version"]
 
 dependencies = [
     "typer>=0.12.0",
@@ -19,12 +31,46 @@ dependencies = [
     "pydantic>=2.7.0",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.8",
+    "black>=24.0",
+    "mypy>=1.10",
+]
+
 [project.scripts]
 firebase-impact = "firebase_impact.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/ajtazer/ajtazer/tree/main/tools/firebase-cred-impact"
+Repository = "https://github.com/ajtazer/ajtazer"
+Issues = "https://github.com/ajtazer/ajtazer/issues"
+Changelog = "https://github.com/ajtazer/ajtazer/blob/main/tools/firebase-cred-impact/CHANGELOG.md"
+
+[tool.setuptools.dynamic]
+version = { attr = "firebase_impact.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["firebase_impact*"]
 
 [tool.setuptools.package-data]
-firebase_impact = ["templates/*.html"]
+firebase_impact = ["py.typed"]
+
+[tool.black]
+line-length = 88
+target-version = ["py312"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_unused_ignores = true

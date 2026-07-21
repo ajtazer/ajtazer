@@ -23,13 +23,13 @@ class AccessResult(str, Enum):
     and the reports consistent.
     """
 
-    SUCCESS = "success"                # The operation was permitted.
-    PERMISSION_DENIED = "denied"       # Auth reached the resource but RLS/role blocked it.
-    NOT_FOUND = "not_found"            # The resource/endpoint does not exist.
-    UNAUTHORIZED = "unauthorized"      # The credential itself was rejected (401).
-    ERROR = "error"                    # A network/parse/unexpected error occurred.
-    SKIPPED = "skipped"                # Probe intentionally not run (e.g. needs --active).
-    NOT_TESTED = "not_tested"          # Placeholder for matrix cells never probed.
+    SUCCESS = "success"  # The operation was permitted.
+    PERMISSION_DENIED = "denied"  # Auth reached the resource but RLS/role blocked it.
+    NOT_FOUND = "not_found"  # The resource/endpoint does not exist.
+    UNAUTHORIZED = "unauthorized"  # The credential itself was rejected (401).
+    ERROR = "error"  # A network/parse/unexpected error occurred.
+    SKIPPED = "skipped"  # Probe intentionally not run (e.g. needs --active).
+    NOT_TESTED = "not_tested"  # Placeholder for matrix cells never probed.
 
 
 class Severity(str, Enum):
@@ -51,14 +51,14 @@ class ProbeRecord:
     server responded.
     """
 
-    phase: str                                  # Which phase issued the probe.
-    label: str                                  # Human-readable description.
-    method: str                                 # HTTP verb used.
-    url: str                                     # Fully-qualified URL probed.
-    result: AccessResult                        # Normalised outcome.
-    status_code: int | None = None              # Raw HTTP status, if any.
-    detail: str | None = None                    # Short human-readable detail.
-    error: str | None = None                     # Error string if the probe failed.
+    phase: str  # Which phase issued the probe.
+    label: str  # Human-readable description.
+    method: str  # HTTP verb used.
+    url: str  # Fully-qualified URL probed.
+    result: AccessResult  # Normalised outcome.
+    status_code: int | None = None  # Raw HTTP status, if any.
+    detail: str | None = None  # Short human-readable detail.
+    error: str | None = None  # Error string if the probe failed.
     # A small, bounded response sample. We never store full table dumps here.
     sample: Any | None = None
     timestamp: str = field(
@@ -70,8 +70,8 @@ class ProbeRecord:
 class JWTAnalysis:
     """Result of decoding and inspecting the Supabase key (Phase 1)."""
 
-    is_jwt: bool = False                          # Was the key a decodable JWT?
-    valid_structure: bool = False                 # Did it have 3 base64url segments?
+    is_jwt: bool = False  # Was the key a decodable JWT?
+    valid_structure: bool = False  # Did it have 3 base64url segments?
     header: dict[str, Any] = field(default_factory=dict)
     payload: dict[str, Any] = field(default_factory=dict)
     role: str | None = None
@@ -83,7 +83,7 @@ class JWTAnalysis:
     is_expired: bool | None = None
     project_ref: str | None = None
     custom_claims: dict[str, Any] = field(default_factory=dict)
-    key_kind: str = "unknown"                     # anon / service_role / publishable / secret / unknown
+    key_kind: str = "unknown"  # anon / service_role / publishable / secret / unknown
     notes: list[str] = field(default_factory=list)
 
 
@@ -110,7 +110,7 @@ class ResourcePermissions:
     """
 
     name: str
-    kind: str = "table"                           # table / view / rpc / bucket / function / endpoint
+    kind: str = "table"  # table / view / rpc / bucket / function / endpoint
     select: AccessResult = AccessResult.NOT_TESTED
     insert: AccessResult = AccessResult.NOT_TESTED
     update: AccessResult = AccessResult.NOT_TESTED

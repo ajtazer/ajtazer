@@ -8,7 +8,6 @@ software, and (where the CDN exposes it) the serving region.
 from __future__ import annotations
 
 import re
-from urllib.parse import urlparse
 
 from .http_client import SupabaseHTTPClient
 from .models import (
@@ -44,7 +43,9 @@ async def discover_project(
         A populated :class:`ProjectInfo`.
     """
     info = ProjectInfo(supabase_url=assessment.supabase_url)
-    info.project_ref = _extract_ref(assessment.supabase_url) or assessment.jwt.project_ref
+    info.project_ref = (
+        _extract_ref(assessment.supabase_url) or assessment.jwt.project_ref
+    )
 
     # The REST root returns the OpenAPI document and useful response headers.
     probe = ProbeRecord(
@@ -61,10 +62,9 @@ async def discover_project(
         info.server_headers = response.headers
 
         # Common Supabase/CDN headers that carry useful metadata.
-        info.rest_api_version = (
-            response.headers.get("x-postgrest-version")
-            or _from_server_header(response.headers.get("server"))
-        )
+        info.rest_api_version = response.headers.get(
+            "x-postgrest-version"
+        ) or _from_server_header(response.headers.get("server"))
         info.region = _extract_region(response.headers)
         info.server_metadata = {
             "server": response.headers.get("server"),
@@ -73,9 +73,7 @@ async def discover_project(
             "content_type": response.headers.get("content-type"),
             "x_kong_upstream_latency": response.headers.get("x-kong-upstream-latency"),
         }
-        probe.result = (
-            AccessResult.SUCCESS if info.reachable else AccessResult.ERROR
-        )
+        probe.result = AccessResult.SUCCESS if info.reachable else AccessResult.ERROR
         probe.detail = f"reachable={info.reachable}"
     except Exception as exc:  # noqa: BLE001 - we record, never crash a phase.
         probe.error = str(exc)

@@ -86,7 +86,7 @@ def _parse_spec(spec: dict[str, Any]) -> dict[str, Any]:
         if not name or name == "/":
             continue
         if name.startswith("rpc/"):
-            rpcs.append(name[len("rpc/"):])
+            rpcs.append(name[len("rpc/") :])
             continue
         verbs = {m.lower() for m in methods} if isinstance(methods, dict) else set()
         if {"post", "patch", "delete"} & verbs:
@@ -267,7 +267,7 @@ async def _probe_update(
             f"rest/v1/{perms.name}",
             headers={"Prefer": "return=minimal"},
             params={col: f"eq.{_IMPOSSIBLE}"},  # Matches nothing.
-            json_body={col: _IMPOSSIBLE},        # No-op on zero matched rows.
+            json_body={col: _IMPOSSIBLE},  # No-op on zero matched rows.
         )
         result, detail = classify_response(response)
         perms.update = result

@@ -136,9 +136,18 @@ class AsyncHttpClient:
                 try:
                     response = await self._client.request(method, url, **kwargs)
                     # Retry only on transient upstream failures.
-                    if response.status_code in (429, 500, 502, 503, 504) and attempt < self._max_retries:
+                    if (
+                        response.status_code in (429, 500, 502, 503, 504)
+                        and attempt < self._max_retries
+                    ):
                         backoff = 2 ** (attempt - 1)
-                        logger.debug("Transient %s from %s; retry %d after %ss", response.status_code, url, attempt, backoff)
+                        logger.debug(
+                            "Transient %s from %s; retry %d after %ss",
+                            response.status_code,
+                            url,
+                            attempt,
+                            backoff,
+                        )
                         await asyncio.sleep(backoff)
                         continue
                     break
@@ -146,7 +155,13 @@ class AsyncHttpClient:
                     last_error = f"{type(exc).__name__}: {exc}"
                     if attempt < self._max_retries:
                         backoff = 2 ** (attempt - 1)
-                        logger.debug("Transport error for %s (%s); retry %d after %ss", url, last_error, attempt, backoff)
+                        logger.debug(
+                            "Transport error for %s (%s); retry %d after %ss",
+                            url,
+                            last_error,
+                            attempt,
+                            backoff,
+                        )
                         await asyncio.sleep(backoff)
                         continue
 
@@ -181,7 +196,9 @@ class AsyncHttpClient:
         excerpt: Optional[str] = None
         if resp is not None:
             response_headers = {
-                k: v for k, v in resp.headers.items() if k.lower() in _INTERESTING_HEADERS
+                k: v
+                for k, v in resp.headers.items()
+                if k.lower() in _INTERESTING_HEADERS
             }
             body = resp.text or ""
             excerpt = body[:_MAX_BODY_EXCERPT]
@@ -198,7 +215,9 @@ class AsyncHttpClient:
                 method=method,
                 url=safe_url,
                 status_code=result.status_code,
-                request_headers={"User-Agent": self._client.headers.get("User-Agent", "")},
+                request_headers={
+                    "User-Agent": self._client.headers.get("User-Agent", "")
+                },
                 response_headers=response_headers,
                 response_excerpt=excerpt,
                 note=result.error,

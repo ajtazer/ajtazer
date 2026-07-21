@@ -33,9 +33,7 @@ def build_attribution(assessment: Assessment) -> Attribution:
     }
 
     attribution.schema_names = list(assessment.schemas)
-    attribution.service_names = sorted(
-        {p.phase for p in assessment.probes}
-    )
+    attribution.service_names = sorted({p.phase for p in assessment.probes})
     attribution.bucket_names = [
         b.get("id") or b.get("name", "") for b in assessment.buckets
     ]
@@ -52,9 +50,7 @@ def build_attribution(assessment: Assessment) -> Attribution:
         "via",
     )
     attribution.response_headers = {
-        k: v
-        for k, v in assessment.project.server_headers.items()
-        if k in interesting
+        k: v for k, v in assessment.project.server_headers.items() if k in interesting
     }
 
     # API identifiers administrators can pivot on.

@@ -45,7 +45,9 @@ async def run(ctx: PhaseContext) -> PhaseResult:
     if root.status_code == 404 and "database" in root.text().lower():
         result.states["enabled"] = AccessState.NOT_ENABLED
         result.findings["enabled"] = False
-        result.notes.append("Firestore does not appear to be provisioned for this project.")
+        result.notes.append(
+            "Firestore does not appear to be provisioned for this project."
+        )
         return result
     result.findings["enabled"] = True
     result.states["enabled"] = AccessState.ACCESSIBLE
@@ -54,7 +56,9 @@ async def run(ctx: PhaseContext) -> PhaseResult:
     read_state = _classify(root.status_code)
     result.states["read"] = read_state
     result.findings["unauthenticated_read"] = read_state.value
-    result.notes.append(f"Unauthenticated read of documents root => {read_state.value}.")
+    result.notes.append(
+        f"Unauthenticated read of documents root => {read_state.value}."
+    )
 
     # Also try a single non-existent document to distinguish "denied" from
     # "allowed but empty" without listing anything.
@@ -71,7 +75,9 @@ async def run(ctx: PhaseContext) -> PhaseResult:
     if not ctx.active:
         result.states["write"] = AccessState.SKIPPED
         result.findings["unauthenticated_write"] = "skipped (requires --active)"
-        result.notes.append("Write test skipped — pass --active to probe write access safely.")
+        result.notes.append(
+            "Write test skipped — pass --active to probe write access safely."
+        )
     else:
         write_state = await _probe_write(ctx, docs_base)
         result.states["write"] = write_state
@@ -87,7 +93,9 @@ async def _probe_write(ctx: PhaseContext, docs_base: str) -> AccessState:
     create_url = f"{docs_base}/{collection}"
     body = {
         "fields": {
-            "_note": {"stringValue": "authorized security assessment probe — safe to delete"},
+            "_note": {
+                "stringValue": "authorized security assessment probe — safe to delete"
+            },
         }
     }
     resp = await ctx.client.post(

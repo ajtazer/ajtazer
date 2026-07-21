@@ -30,14 +30,18 @@ _FB_STORAGE = "https://firebasestorage.googleapis.com/v0/b"
 
 async def run(ctx: PhaseContext) -> PhaseResult:
     """Assess Cloud Storage accessibility and permissions."""
-    logger.info("Phase 6: assessing Cloud Storage (storage_write=%s)", ctx.storage_write)
+    logger.info(
+        "Phase 6: assessing Cloud Storage (storage_write=%s)", ctx.storage_write
+    )
     result = PhaseResult(name=PHASE_NAME, title=PHASE_TITLE)
 
     bucket = await _resolve_bucket(ctx)
     if bucket is None:
         result.states["accessible"] = AccessState.NOT_FOUND
         result.findings["accessible"] = False
-        result.notes.append("No reachable storage bucket found (tried appspot.com and firebasestorage.app).")
+        result.notes.append(
+            "No reachable storage bucket found (tried appspot.com and firebasestorage.app)."
+        )
         return result
 
     result.findings["resolved_bucket"] = bucket
@@ -75,7 +79,9 @@ async def run(ctx: PhaseContext) -> PhaseResult:
         result.states["delete"] = AccessState.SKIPPED
         result.findings["upload"] = "skipped (requires --storage-write)"
         result.findings["delete"] = "skipped (requires --storage-write)"
-        result.notes.append("Upload/delete tests skipped — pass --storage-write to probe them safely.")
+        result.notes.append(
+            "Upload/delete tests skipped — pass --storage-write to probe them safely."
+        )
     else:
         upload_state, delete_state = await _probe_upload_delete(ctx, bucket, probe_obj)
         result.states["upload"] = upload_state
@@ -111,7 +117,9 @@ async def _resolve_bucket(ctx: PhaseContext) -> str | None:
     return None
 
 
-async def _probe_upload_delete(ctx: PhaseContext, bucket: str, obj: str) -> tuple[AccessState, AccessState]:
+async def _probe_upload_delete(
+    ctx: PhaseContext, bucket: str, obj: str
+) -> tuple[AccessState, AccessState]:
     """Upload a single disposable object, then delete it. Only with --storage-write."""
     upload_url = f"{_FB_STORAGE}/{bucket}/o"
     content = b"authorized security assessment probe - safe to delete"
@@ -135,7 +143,9 @@ async def _probe_upload_delete(ctx: PhaseContext, bucket: str, obj: str) -> tupl
             description="ACTIVE storage delete probe / cleanup of uploaded object",
         )
         delete_state = _classify(dele.status_code)
-        logger.info("Storage upload probe succeeded; cleanup delete => %s", delete_state.value)
+        logger.info(
+            "Storage upload probe succeeded; cleanup delete => %s", delete_state.value
+        )
     return upload_state, delete_state
 
 

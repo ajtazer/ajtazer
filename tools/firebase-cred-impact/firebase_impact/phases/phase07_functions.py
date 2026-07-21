@@ -23,7 +23,11 @@ PHASE_TITLE = "Cloud Functions Assessment"
 _DEFAULT_REGIONS = ["us-central1"]
 
 
-async def run(ctx: PhaseContext, function_names: list[str] | None = None, regions: list[str] | None = None) -> PhaseResult:
+async def run(
+    ctx: PhaseContext,
+    function_names: list[str] | None = None,
+    regions: list[str] | None = None,
+) -> PhaseResult:
     """Assess supplied/discovered HTTPS functions without brute-forcing."""
     logger.info("Phase 7: assessing Cloud Functions")
     result = PhaseResult(name=PHASE_NAME, title=PHASE_TITLE)
@@ -47,7 +51,9 @@ async def run(ctx: PhaseContext, function_names: list[str] | None = None, region
 
     result.findings["functions"] = functions
     accessible = [f for f in functions if f["state"] == AccessState.ACCESSIBLE.value]
-    result.notes.append(f"Assessed {len(functions)} endpoint(s); {len(accessible)} responded publicly.")
+    result.notes.append(
+        f"Assessed {len(functions)} endpoint(s); {len(accessible)} responded publicly."
+    )
     return result
 
 

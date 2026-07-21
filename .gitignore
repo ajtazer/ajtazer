@@ -1,0 +1,17 @@
+# Python build & tooling artifacts (packages under tools/ also have their own).
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Release checksums produced during CI/local builds.
+SHA256SUMS

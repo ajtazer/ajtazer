@@ -57,7 +57,9 @@ def build(
         "Authentication": {
             "Configuration reachable": _v(auth, "identity_toolkit"),
             "Anonymous auth": str(auth.findings.get("anonymous_auth", "not-tested")),
-            "Email/password signup": str(auth.findings.get("email_password_signup", "not-tested")),
+            "Email/password signup": str(
+                auth.findings.get("email_password_signup", "not-tested")
+            ),
         },
         "Functions": {
             "Public endpoints": str(len(public_fns)),

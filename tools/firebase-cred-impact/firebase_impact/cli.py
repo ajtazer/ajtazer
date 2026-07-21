@@ -131,8 +131,15 @@ def _print_summary(result) -> None:
     for svc, caps in result.privilege_matrix.items():
         first = True
         for cap, verdict in caps.items():
-            style_v = "green" if verdict == AccessState.ACCESSIBLE.value else (
-                "yellow" if verdict in (AccessState.AUTH_REQUIRED.value, AccessState.DENIED.value) else "dim"
+            style_v = (
+                "green"
+                if verdict == AccessState.ACCESSIBLE.value
+                else (
+                    "yellow"
+                    if verdict
+                    in (AccessState.AUTH_REQUIRED.value, AccessState.DENIED.value)
+                    else "dim"
+                )
             )
             table.add_row(svc if first else "", cap, f"[{style_v}]{verdict}[/]")
             first = False
@@ -144,30 +151,58 @@ def _print_summary(result) -> None:
 # --------------------------------------------------------------------------- #
 @app.command()
 def assess(
-    project_id: Optional[str] = typer.Option(None, "--project-id", "-p", help="Firebase project id."),
-    api_key: Optional[str] = typer.Option(None, "--api-key", "-k", help="Exposed Firebase Web API key."),
-    app_id: Optional[str] = typer.Option(None, "--app-id", help="Firebase App ID (optional)."),
-    auth_domain: Optional[str] = typer.Option(None, "--auth-domain", help="Auth domain (optional)."),
-    storage_bucket: Optional[str] = typer.Option(None, "--storage-bucket", help="Storage bucket (optional)."),
-    messaging_sender_id: Optional[str] = typer.Option(None, "--messaging-sender-id", help="Messaging sender id (optional)."),
-    database_url: Optional[str] = typer.Option(None, "--database-url", help="Realtime Database URL (optional)."),
-    config_json: Optional[str] = typer.Option(
-        None, "--config-json", help="firebaseConfig JSON object (inline) or @path/to/file.json."
+    project_id: Optional[str] = typer.Option(
+        None, "--project-id", "-p", help="Firebase project id."
     ),
-    output: Path = typer.Option(Path("./firebase-assessment"), "--output", "-o", help="Output directory."),
+    api_key: Optional[str] = typer.Option(
+        None, "--api-key", "-k", help="Exposed Firebase Web API key."
+    ),
+    app_id: Optional[str] = typer.Option(
+        None, "--app-id", help="Firebase App ID (optional)."
+    ),
+    auth_domain: Optional[str] = typer.Option(
+        None, "--auth-domain", help="Auth domain (optional)."
+    ),
+    storage_bucket: Optional[str] = typer.Option(
+        None, "--storage-bucket", help="Storage bucket (optional)."
+    ),
+    messaging_sender_id: Optional[str] = typer.Option(
+        None, "--messaging-sender-id", help="Messaging sender id (optional)."
+    ),
+    database_url: Optional[str] = typer.Option(
+        None, "--database-url", help="Realtime Database URL (optional)."
+    ),
+    config_json: Optional[str] = typer.Option(
+        None,
+        "--config-json",
+        help="firebaseConfig JSON object (inline) or @path/to/file.json.",
+    ),
+    output: Path = typer.Option(
+        Path("./firebase-assessment"), "--output", "-o", help="Output directory."
+    ),
     function_name: list[str] = typer.Option(
-        [], "--function", help="Known HTTPS function name to assess (repeatable; never brute-forced)."
+        [],
+        "--function",
+        help="Known HTTPS function name to assess (repeatable; never brute-forced).",
     ),
     region: list[str] = typer.Option(
-        [], "--region", help="Cloud Functions region(s) for endpoint construction (repeatable)."
+        [],
+        "--region",
+        help="Cloud Functions region(s) for endpoint construction (repeatable).",
     ),
     active: bool = typer.Option(
-        False, "--active", help="Enable MUTATING probes (auth account creation, Firestore/RTDB writes)."
+        False,
+        "--active",
+        help="Enable MUTATING probes (auth account creation, Firestore/RTDB writes).",
     ),
     storage_write: bool = typer.Option(
-        False, "--storage-write", help="Enable Cloud Storage upload/delete probe (disposable object)."
+        False,
+        "--storage-write",
+        help="Enable Cloud Storage upload/delete probe (disposable object).",
     ),
-    verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose (DEBUG) console logging."),
+    verbose: bool = typer.Option(
+        False, "--verbose", "-v", help="Verbose (DEBUG) console logging."
+    ),
 ) -> None:
     """Assess the impact of an exposed Firebase credential (safe/read-only by default)."""
     out_dir = output.expanduser().resolve()
@@ -176,8 +211,14 @@ def assess(
 
     try:
         config = _load_config(
-            config_json, project_id, api_key, app_id, auth_domain,
-            storage_bucket, messaging_sender_id, database_url,
+            config_json,
+            project_id,
+            api_key,
+            app_id,
+            auth_domain,
+            storage_bucket,
+            messaging_sender_id,
+            database_url,
         )
     except (typer.BadParameter, ValueError) as exc:
         console.print(f"[bold red]Configuration error:[/] {exc}")
@@ -193,8 +234,13 @@ def assess(
         if storage_write:
             extras.append("storage upload/delete")
         mode = f"ACTIVE — mutating probes enabled: {', '.join(extras)}"
-    console.print(Panel(f"Mode: [bold]{mode}[/]\nProject: {config.project_id}\nOutput: {out_dir}",
-                        title="firebase-impact-tool", border_style="magenta"))
+    console.print(
+        Panel(
+            f"Mode: [bold]{mode}[/]\nProject: {config.project_id}\nOutput: {out_dir}",
+            title="firebase-impact-tool",
+            border_style="magenta",
+        )
+    )
     logger.info("Starting assessment in mode: %s", mode)
 
     try:
@@ -212,14 +258,18 @@ def assess(
     except KeyboardInterrupt:
         console.print("[yellow]Interrupted by operator.[/]")
         raise typer.Exit(code=130)
-    except Exception as exc:  # noqa: BLE001 — top-level guard: report, don't crash ugly.
+    except (
+        Exception
+    ) as exc:  # noqa: BLE001 — top-level guard: report, don't crash ugly.
         logger.exception("Assessment failed")
         console.print(f"[bold red]Assessment failed:[/] {exc}")
         raise typer.Exit(code=1)
 
     _print_summary(result)
-    console.print(f"\n[green]Reports written to[/] [b]{out_dir}[/] "
-                  "(report.md, report.html, summary.json, raw_results.json, logs/).")
+    console.print(
+        f"\n[green]Reports written to[/] [b]{out_dir}[/] "
+        "(report.md, report.html, summary.json, raw_results.json, logs/)."
+    )
 
 
 @app.command()

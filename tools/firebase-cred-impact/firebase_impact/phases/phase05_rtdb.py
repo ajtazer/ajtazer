@@ -64,7 +64,9 @@ async def run(ctx: PhaseContext) -> PhaseResult:
     if not ctx.active:
         result.states["write"] = AccessState.SKIPPED
         result.findings["public_write"] = "skipped (requires --active)"
-        result.notes.append("Write test skipped — pass --active to probe write access safely.")
+        result.notes.append(
+            "Write test skipped — pass --active to probe write access safely."
+        )
     else:
         write_state = await _probe_write(ctx, base)
         result.states["write"] = write_state

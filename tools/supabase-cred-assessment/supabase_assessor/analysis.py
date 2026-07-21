@@ -103,7 +103,8 @@ def build_findings(assessment: Assessment) -> None:
 
     # --- Readable data surface ---
     readable = [
-        r for r in assessment.resources
+        r
+        for r in assessment.resources
         if r.kind in {"table", "view"} and r.select is AccessResult.SUCCESS
     ]
     if readable:
@@ -130,9 +131,9 @@ def build_findings(assessment: Assessment) -> None:
 
     # --- Writable data surface ---
     writable = [
-        r for r in assessment.resources
-        if r.kind == "table"
-        and AccessResult.SUCCESS in {r.insert, r.update, r.delete}
+        r
+        for r in assessment.resources
+        if r.kind == "table" and AccessResult.SUCCESS in {r.insert, r.update, r.delete}
     ]
     if writable:
         findings.append(
@@ -159,13 +160,12 @@ def build_findings(assessment: Assessment) -> None:
                 severity=Severity.MEDIUM,
                 description="Public buckets serve their objects without auth.",
                 affected=[b.get("id") or b.get("name", "") for b in public_buckets],
-                recommendation=(
-                    "Confirm no sensitive objects live in public buckets."
-                ),
+                recommendation=("Confirm no sensitive objects live in public buckets."),
             )
         )
     writable_buckets = [
-        r for r in assessment.resources
+        r
+        for r in assessment.resources
         if r.kind == "bucket"
         and AccessResult.SUCCESS in {r.storage_write, r.storage_delete}
     ]

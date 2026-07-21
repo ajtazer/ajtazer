@@ -32,7 +32,7 @@ def configure_logging(log_dir: Path, verbose: bool = False) -> logging.Logger:
 
     logger = logging.getLogger("firebase_impact")
     logger.setLevel(logging.DEBUG)
-    logger.handlers.clear()          # idempotent across repeated CLI invocations
+    logger.handlers.clear()  # idempotent across repeated CLI invocations
     logger.propagate = False
 
     # Console handler — pretty, colored, timestamps managed by rich.

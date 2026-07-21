@@ -16,7 +16,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from rich.console import Console
-from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
+from rich.progress import (
+    BarColumn,
+    Progress,
+    SpinnerColumn,
+    TextColumn,
+    TimeElapsedColumn,
+)
 
 from . import __version__, reporting
 from .context import PhaseContext
@@ -127,7 +133,9 @@ async def run_assessment(
 
             # Phase 7 — Cloud Functions
             progress.update(task, description="Phase 7 · Cloud Functions assessment")
-            p7 = await phase07_functions.run(ctx, function_names=function_names, regions=regions)
+            p7 = await phase07_functions.run(
+                ctx, function_names=function_names, regions=regions
+            )
             result.phases[p7.name] = p7
             progress.advance(task)
 
@@ -153,7 +161,9 @@ async def run_assessment(
 
 def _build_attribution(config: FirebaseConfig, functions_phase) -> dict:
     """Collect non-sensitive identifiers that help locate the affected project."""
-    fn_endpoints = [f.get("endpoint") for f in functions_phase.findings.get("functions", [])]
+    fn_endpoints = [
+        f.get("endpoint") for f in functions_phase.findings.get("functions", [])
+    ]
     return {
         "project_id": config.project_id,
         "app_id": config.app_id,

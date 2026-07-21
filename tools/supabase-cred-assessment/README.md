@@ -165,10 +165,41 @@ pip install dist/supabase_credential_assessor-1.0.0-py3-none-any.whl
 
 ```bash
 pip install -e ".[dev]"
-pytest            # offline unit tests (JWT decode + classifier)
-mypy supabase_assessor
-ruff check supabase_assessor
+pytest                         # offline unit tests (JWT decode + classifier)
+ruff check supabase_assessor   # lint
+black --check supabase_assessor  # formatting
+mypy supabase_assessor         # type check (advisory)
 ```
+
+## Releasing
+
+Releases are automated by GitHub Actions
+([`.github/workflows/release.yml`](../../.github/workflows/release.yml)). Because
+this repository ships two independent packages, each is released with its own
+tag prefix — this package uses **`supabase-credential-assessor-vX.Y.Z`**.
+
+1. Update the version in `supabase_assessor/__init__.py` (`__version__`) and add
+   a `CHANGELOG.md` entry.
+2. Commit the changes.
+3. Push a version tag:
+   ```bash
+   git tag supabase-credential-assessor-v1.2.3
+   git push origin supabase-credential-assessor-v1.2.3
+   ```
+4. GitHub Actions builds the sdist + wheel, runs `twine check`, generates
+   `SHA256SUMS`, and creates a GitHub Release with auto-generated notes and the
+   assets attached.
+5. A final version (`X.Y.Z`) is published to **PyPI**; a pre-release such as
+   `1.2.3rc1` is published to **TestPyPI**. Both use OIDC **Trusted Publishing**
+   (no API tokens).
+
+Alternatively, run the **Manual Release** workflow from the Actions tab
+(`workflow_dispatch`) to bump the version, test, build, and release — with
+prerelease / draft / publish-to-index toggles.
+
+> **One-time setup:** on PyPI (and TestPyPI) add a *Trusted Publisher* for this
+> package pointing at repo `ajtazer/ajtazer`, workflow `release.yml`, and
+> environment `pypi` (respectively `testpypi`).
 
 ## Architecture
 

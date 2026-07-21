@@ -109,9 +109,7 @@ def analyze_key(key: str) -> JWTAnalysis:
 
     # Anything not part of the standard claim set is a custom claim worth noting.
     standard = {"role", "iss", "aud", "sub", "ref", "iat", "exp", "nbf", "jti"}
-    analysis.custom_claims = {
-        k: v for k, v in payload.items() if k not in standard
-    }
+    analysis.custom_claims = {k: v for k, v in payload.items() if k not in standard}
 
     if analysis.key_kind == "service_role":
         analysis.notes.append(

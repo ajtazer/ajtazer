@@ -17,7 +17,9 @@ PHASE_NAME = "phase08_rules"
 PHASE_TITLE = "Security Rule Validation"
 
 
-async def run(firestore: PhaseResult, rtdb: PhaseResult, storage: PhaseResult) -> PhaseResult:
+async def run(
+    firestore: PhaseResult, rtdb: PhaseResult, storage: PhaseResult
+) -> PhaseResult:
     """Interpret prior probe results into per-service rule posture."""
     logger.info("Phase 8: summarizing security rule posture")
     result = PhaseResult(name=PHASE_NAME, title=PHASE_TITLE)
@@ -29,7 +31,8 @@ async def run(firestore: PhaseResult, rtdb: PhaseResult, storage: PhaseResult) -
         rtdb.states.get("read"), rtdb.states.get("write")
     )
     result.findings["storage_rules"] = _posture(
-        storage.states.get("read"), storage.states.get("upload"),
+        storage.states.get("read"),
+        storage.states.get("upload"),
         extra=storage.states.get("list"),
     )
 
@@ -38,7 +41,11 @@ async def run(firestore: PhaseResult, rtdb: PhaseResult, storage: PhaseResult) -
     return result
 
 
-def _posture(read: AccessState | None, write: AccessState | None, extra: AccessState | None = None) -> dict:
+def _posture(
+    read: AccessState | None,
+    write: AccessState | None,
+    extra: AccessState | None = None,
+) -> dict:
     """Classify rule posture from read/write/list verdicts.
 
     Returns a dict with a coarse ``assessment`` plus the raw inputs so the report
@@ -46,19 +53,27 @@ def _posture(read: AccessState | None, write: AccessState | None, extra: AccessS
     """
     states = [s for s in (read, write, extra) if s is not None]
     accessible = any(s is AccessState.ACCESSIBLE for s in states)
-    restrictive = all(
-        s in (AccessState.DENIED, AccessState.AUTH_REQUIRED, AccessState.NOT_FOUND)
-        for s in states
-    ) if states else None
+    restrictive = (
+        all(
+            s in (AccessState.DENIED, AccessState.AUTH_REQUIRED, AccessState.NOT_FOUND)
+            for s in states
+        )
+        if states
+        else None
+    )
 
     if read is AccessState.ACCESSIBLE and write is AccessState.ACCESSIBLE:
         assessment = "OPEN — unauthenticated read AND write permitted (rules effectively public)."
     elif accessible:
-        assessment = "PARTIALLY OPEN — at least one unauthenticated operation is permitted."
+        assessment = (
+            "PARTIALLY OPEN — at least one unauthenticated operation is permitted."
+        )
     elif restrictive:
         assessment = "RESTRICTIVE — unauthenticated access denied / requires auth."
     else:
-        assessment = "INCONCLUSIVE — insufficient signal (some probes skipped or errored)."
+        assessment = (
+            "INCONCLUSIVE — insufficient signal (some probes skipped or errored)."
+        )
 
     return {
         "assessment": assessment,

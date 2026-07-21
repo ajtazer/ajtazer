@@ -37,7 +37,9 @@ async def enumerate_storage(
         perms = ResourcePermissions(name=bucket_id, kind="bucket")
         # Public/private classification comes straight from the bucket record.
         is_public = bool(bucket.get("public"))
-        perms.storage_read = AccessResult.SUCCESS if is_public else AccessResult.NOT_TESTED
+        perms.storage_read = (
+            AccessResult.SUCCESS if is_public else AccessResult.NOT_TESTED
+        )
 
         await _probe_list_objects(client, assessment, perms)
 

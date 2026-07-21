@@ -54,18 +54,27 @@ def synthesize(result: AssessmentResult) -> None:
         s = max(score(r), score(w, write=True))
         risk_scores.append(s)
         if s >= 3:
-            affected.append(f"{svc} (unauthenticated {'write' if score(w, write=True) >= 4 else 'read'})")
+            affected.append(
+                f"{svc} (unauthenticated {'write' if score(w, write=True) >= 4 else 'read'})"
+            )
 
     # Storage
     st = matrix.get("Storage", {})
-    s = max(score(st.get("Read", "")), score(st.get("Upload", ""), write=True), score(st.get("Delete", ""), write=True))
+    s = max(
+        score(st.get("Read", "")),
+        score(st.get("Upload", ""), write=True),
+        score(st.get("Delete", ""), write=True),
+    )
     risk_scores.append(s)
     if s >= 3:
         affected.append("Cloud Storage (public access)")
 
     # Auth
     auth = matrix.get("Authentication", {})
-    if str(auth.get("Anonymous auth", "")).startswith("ENABLED") or "enabled" in str(auth.get("Email/password signup", "")).lower():
+    if (
+        str(auth.get("Anonymous auth", "")).startswith("ENABLED")
+        or "enabled" in str(auth.get("Email/password signup", "")).lower()
+    ):
         risk_scores.append(3)
         affected.append("Authentication (self-service account creation)")
     elif auth.get("Configuration reachable") == AccessState.ACCESSIBLE.value:
@@ -85,7 +94,9 @@ def synthesize(result: AssessmentResult) -> None:
         1: RiskLevel.LOW,
         0: RiskLevel.INFO,
     }[peak]
-    result.affected_services = affected or ["No unauthenticated data-plane access observed."]
+    result.affected_services = affected or [
+        "No unauthenticated data-plane access observed."
+    ]
     result.executive_summary = _exec_summary(result, peak)
     result.mitigations = _mitigations(result)
 
@@ -96,7 +107,9 @@ def _exec_summary(result: AssessmentResult, peak: int) -> str:
     validity = "unknown"
     if key_valid:
         v = key_valid.findings.get("api_key_valid")
-        validity = {True: "LIVE", False: "invalid/revoked", None: "unknown"}.get(v, "unknown")
+        validity = {True: "LIVE", False: "invalid/revoked", None: "unknown"}.get(
+            v, "unknown"
+        )
 
     verdict = {
         4: "The exposed credential grants UNAUTHENTICATED WRITE access to project data — this is a critical exposure requiring immediate remediation.",
@@ -130,7 +143,7 @@ def _mitigations(result: AssessmentResult) -> list[str]:
         )
     if open_("Realtime Database", "Read") or open_("Realtime Database", "Write"):
         m.append(
-            "Realtime Database: replace permissive rules with `{ \"rules\": { \".read\": \"auth != null\", \".write\": \"auth != null\" } }` "
+            'Realtime Database: replace permissive rules with `{ "rules": { ".read": "auth != null", ".write": "auth != null" } }` '
             "and review historical access logs."
         )
     if open_("Storage", "Read") or open_("Storage", "Upload"):
@@ -140,9 +153,13 @@ def _mitigations(result: AssessmentResult) -> list[str]:
         )
     auth = matrix.get("Authentication", {})
     if str(auth.get("Anonymous auth", "")).startswith("ENABLED"):
-        m.append("Authentication: disable Anonymous sign-in if unused; it currently allows self-service identities.")
+        m.append(
+            "Authentication: disable Anonymous sign-in if unused; it currently allows self-service identities."
+        )
     if "enabled" in str(auth.get("Email/password signup", "")).lower():
-        m.append("Authentication: disable open Email/Password sign-up or enforce email verification and abuse controls.")
+        m.append(
+            "Authentication: disable open Email/Password sign-up or enforce email verification and abuse controls."
+        )
 
     # Always-applicable guidance.
     m.extend(
@@ -189,8 +206,11 @@ def _summary(result: AssessmentResult) -> dict:
         "project_id": result.config.get("project_id"),
         "overall_risk": result.overall_risk.value,
         "affected_services": result.affected_services,
-        "api_key_valid": result.phases.get("phase01_identify", {}).findings.get("api_key_valid")
-        if "phase01_identify" in result.phases else None,
+        "api_key_valid": (
+            result.phases.get("phase01_identify", {}).findings.get("api_key_valid")
+            if "phase01_identify" in result.phases
+            else None
+        ),
         "privilege_matrix": result.privilege_matrix,
         "attribution": result.attribution,
         "active_mode": result.active_mode,
@@ -211,8 +231,10 @@ def _render_markdown(result: AssessmentResult) -> str:
     a("# Firebase Exposed-Credential Impact Assessment\n")
     a(f"- **Project ID:** `{result.config.get('project_id')}`")
     a(f"- **Overall risk:** **{result.overall_risk.value.upper()}**")
-    a(f"- **Assessment mode:** {'ACTIVE (mutating probes enabled)' if result.active_mode else 'READ-ONLY'}"
-      f"{' + storage-write' if result.storage_write_mode else ''}")
+    a(
+        f"- **Assessment mode:** {'ACTIVE (mutating probes enabled)' if result.active_mode else 'READ-ONLY'}"
+        f"{' + storage-write' if result.storage_write_mode else ''}"
+    )
     a(f"- **Started:** {result.started_at}")
     a(f"- **Finished:** {result.finished_at}\n")
 
@@ -249,8 +271,10 @@ def _render_markdown(result: AssessmentResult) -> str:
     a("")
 
     a("## Evidence\n")
-    a(f"Total sanitized observations: {len(result.evidence)}. "
-      "Full request/response evidence is in `raw_results.json` and `logs/assessment.log`.\n")
+    a(
+        f"Total sanitized observations: {len(result.evidence)}. "
+        "Full request/response evidence is in `raw_results.json` and `logs/assessment.log`.\n"
+    )
     a("| Phase | Description | Method | Status |")
     a("| --- | --- | --- | --- |")
     for ev in result.evidence:
@@ -258,8 +282,10 @@ def _render_markdown(result: AssessmentResult) -> str:
     a("")
 
     a("---")
-    a("_Generated by firebase-impact-tool. API key is a client identifier; "
-      "impact is governed by Security Rules and enabled providers._")
+    a(
+        "_Generated by firebase-impact-tool. API key is a client identifier; "
+        "impact is governed by Security Rules and enabled providers._"
+    )
     return "\n".join(lines)
 
 
@@ -286,12 +312,15 @@ def _render_html(result: AssessmentResult) -> str:
                 f"<tr><td>{esc(cap)}</td><td><code>{esc(str(v))}</code></td></tr>"
                 for cap, v in caps.items()
             )
-            parts.append(f"<h3>{esc(svc)}</h3><table><tr><th>Capability</th><th>Verdict</th></tr>{rows}</table>")
+            parts.append(
+                f"<h3>{esc(svc)}</h3><table><tr><th>Capability</th><th>Verdict</th></tr>{rows}</table>"
+            )
         return "".join(parts)
 
     attribution = "".join(
         f"<li><b>{esc(k)}:</b> <code>{esc(str(v))}</code></li>"
-        for k, v in result.attribution.items() if v
+        for k, v in result.attribution.items()
+        if v
     )
     mitigations = "".join(f"<li>{esc(m)}</li>" for m in result.mitigations)
     affected = "".join(f"<li>{esc(s)}</li>" for s in result.affected_services)

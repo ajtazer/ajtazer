@@ -29,14 +29,14 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 class AccessState(str, Enum):
     """Normalized outcome of a single access probe."""
 
-    ACCESSIBLE = "accessible"          # resource returned data without auth
-    DENIED = "denied"                  # explicitly rejected by security rules
-    NOT_FOUND = "not_found"            # reachable but the resource does not exist
-    AUTH_REQUIRED = "auth_required"    # endpoint demands authentication
-    NOT_ENABLED = "not_enabled"        # service is not enabled for the project
-    UNKNOWN = "unknown"                # could not be determined safely
-    SKIPPED = "skipped"                # probe intentionally not run (safe default)
-    ERROR = "error"                    # transport/parse error during probe
+    ACCESSIBLE = "accessible"  # resource returned data without auth
+    DENIED = "denied"  # explicitly rejected by security rules
+    NOT_FOUND = "not_found"  # reachable but the resource does not exist
+    AUTH_REQUIRED = "auth_required"  # endpoint demands authentication
+    NOT_ENABLED = "not_enabled"  # service is not enabled for the project
+    UNKNOWN = "unknown"  # could not be determined safely
+    SKIPPED = "skipped"  # probe intentionally not run (safe default)
+    ERROR = "error"  # transport/parse error during probe
 
 
 class RiskLevel(str, Enum):
@@ -67,7 +67,9 @@ class FirebaseConfig(BaseModel):
     storage_bucket: Optional[str] = Field(default=None)
     messaging_sender_id: Optional[str] = Field(default=None)
     database_url: Optional[str] = Field(default=None)
-    measurement_id: Optional[str] = Field(default=None, description="Analytics measurement id (metadata only).")
+    measurement_id: Optional[str] = Field(
+        default=None, description="Analytics measurement id (metadata only)."
+    )
 
     @field_validator("project_id")
     @classmethod
@@ -87,7 +89,9 @@ class FirebaseConfig(BaseModel):
         value = value.strip()
         # Google API keys are conventionally 39 chars beginning with "AIza".
         if not value.startswith("AIza"):
-            raise ValueError("api_key does not look like a Google API key (should start with 'AIza').")
+            raise ValueError(
+                "api_key does not look like a Google API key (should start with 'AIza')."
+            )
         return value
 
     @model_validator(mode="after")
@@ -166,7 +170,9 @@ class Evidence(BaseModel):
     response_headers: dict[str, str] = Field(default_factory=dict)
     response_excerpt: Optional[str] = None
     note: Optional[str] = None
-    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
 
 
 class PhaseResult(BaseModel):
@@ -183,12 +189,14 @@ class AssessmentResult(BaseModel):
     """Top-level container for the entire assessment run."""
 
     tool_version: str
-    started_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    started_at: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
     finished_at: Optional[str] = None
     active_mode: bool = False
     storage_write_mode: bool = False
 
-    config: dict[str, Any] = Field(default_factory=dict)          # sanitized config
+    config: dict[str, Any] = Field(default_factory=dict)  # sanitized config
     phases: dict[str, PhaseResult] = Field(default_factory=dict)
     evidence: list[Evidence] = Field(default_factory=list)
 

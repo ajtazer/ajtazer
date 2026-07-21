@@ -124,6 +124,17 @@ stores or transmits the entered key beyond the live checks.
 
 ---
 
+## Development
+
+```bash
+cd tools/firebase-cred-impact
+python3.12 -m pip install -e ".[dev]"
+pytest                       # offline smoke tests (import + CLI --help)
+ruff check firebase_impact   # lint
+black --check firebase_impact  # formatting
+mypy firebase_impact         # type check (advisory)
+```
+
 ## Build a release artifact
 
 The CLI is a standard PEP 517 Python package. Build the sdist + wheel with:
@@ -137,6 +148,36 @@ python3.12 -m build            # writes dist/*.tar.gz and dist/*.whl
 Attach the files in `dist/` (e.g. `firebase_impact_tool-1.0.0-py3-none-any.whl`
 and `firebase_impact_tool-1.0.0.tar.gz`) to a GitHub Release. Install a released
 wheel with `pip install firebase_impact_tool-1.0.0-py3-none-any.whl`.
+
+## Releasing
+
+Releases are automated by GitHub Actions
+([`.github/workflows/release.yml`](../../.github/workflows/release.yml)). Because
+this repository ships two independent packages, each is released with its own
+tag prefix — this package uses **`firebase-impact-tool-vX.Y.Z`**.
+
+1. Update the version in `firebase_impact/__init__.py` (`__version__`) and add a
+   `CHANGELOG.md` entry.
+2. Commit the changes.
+3. Push a version tag:
+   ```bash
+   git tag firebase-impact-tool-v1.2.3
+   git push origin firebase-impact-tool-v1.2.3
+   ```
+4. GitHub Actions builds the sdist + wheel, runs `twine check`, generates
+   `SHA256SUMS`, and creates a GitHub Release with auto-generated notes and the
+   assets attached.
+5. A final version (`X.Y.Z`) is published to **PyPI**; a pre-release such as
+   `1.2.3rc1` is published to **TestPyPI**. Both use OIDC **Trusted Publishing**
+   (no API tokens).
+
+Alternatively, run the **Manual Release** workflow from the Actions tab
+(`workflow_dispatch`) to bump the version, test, build, and release — with
+prerelease / draft / publish-to-index toggles.
+
+> **One-time setup:** on PyPI (and TestPyPI) add a *Trusted Publisher* for this
+> package pointing at repo `ajtazer/ajtazer`, workflow `release.yml`, and
+> environment `pypi` (respectively `testpypi`).
 
 ---
 

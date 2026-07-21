@@ -10,6 +10,7 @@ from supabase_assessor.phase1_jwt import analyze_key
 
 def _make_jwt(header: dict, payload: dict) -> str:
     """Build an unsigned test JWT (base64url header.payload.signature)."""
+
     def enc(obj: dict) -> str:
         raw = json.dumps(obj).encode("utf-8")
         return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")

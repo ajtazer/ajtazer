@@ -76,7 +76,9 @@ async def run(ctx: PhaseContext) -> PhaseResult:
 
     logger.info(
         "Auth: providers=%s signup=%s anon=%s",
-        providers, signup_state, anon_state,
+        providers,
+        signup_state,
+        anon_state,
     )
     return result
 
@@ -102,8 +104,15 @@ async def _check_email_signup(ctx: PhaseContext) -> tuple[str, str]:
             description="Email/password sign-up configuration probe (dry, no account created)",
         )
         code = _error_code(resp.json())
-        if code in {"OPERATION_NOT_ALLOWED", "ADMIN_ONLY_OPERATION", "PASSWORD_LOGIN_DISABLED"}:
-            return "disabled", "Email/password sign-up appears DISABLED (operation not allowed)."
+        if code in {
+            "OPERATION_NOT_ALLOWED",
+            "ADMIN_ONLY_OPERATION",
+            "PASSWORD_LOGIN_DISABLED",
+        }:
+            return (
+                "disabled",
+                "Email/password sign-up appears DISABLED (operation not allowed).",
+            )
         if code in {"MISSING_EMAIL", "MISSING_PASSWORD", "INVALID_EMAIL", None}:
             return (
                 "likely-enabled",

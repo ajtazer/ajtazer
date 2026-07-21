@@ -47,10 +47,16 @@ async def run(ctx: PhaseContext) -> PhaseResult:
         "app_check": "not directly detectable without an app-check token",
     }
     result.findings["services"] = services
-    for key, val in (("firestore", firestore), ("realtime_database", rtdb), ("cloud_storage", storage)):
+    for key, val in (
+        ("firestore", firestore),
+        ("realtime_database", rtdb),
+        ("cloud_storage", storage),
+    ):
         result.states[key] = _state_from_probe(val)
 
-    result.notes.append("Fingerprinting only checks reachability; access is validated in later phases.")
+    result.notes.append(
+        "Fingerprinting only checks reachability; access is validated in later phases."
+    )
     logger.info("Fingerprint complete: %s", {k: v for k, v in services.items()})
     return result
 

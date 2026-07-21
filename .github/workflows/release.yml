@@ -1,0 +1,193 @@
+name: Release
+
+# Monorepo release automation. Because this repository ships two independent
+# PyPI packages, releases are driven by package-scoped tags:
+#
+#   firebase-impact-tool-v1.2.3
+#   supabase-credential-assessor-v1.2.3
+#
+# A final version (X.Y.Z) publishes to PyPI; a pre-release version
+# (e.g. X.Y.Zrc1) publishes to TestPyPI. Both use OIDC Trusted Publishing.
+
+on:
+  push:
+    tags:
+      - "firebase-impact-tool-v*"
+      - "supabase-credential-assessor-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  resolve:
+    name: Resolve package from tag
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.parse.outputs.name }}
+      dir: ${{ steps.parse.outputs.dir }}
+      module: ${{ steps.parse.outputs.module }}
+      version: ${{ steps.parse.outputs.version }}
+      prerelease: ${{ steps.parse.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse and validate tag
+        id: parse
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          pkg="${TAG%-v*}"
+          version="${TAG##*-v}"
+          case "$pkg" in
+            firebase-impact-tool)
+              dir="tools/firebase-cred-impact"; module="firebase_impact" ;;
+            supabase-credential-assessor)
+              dir="tools/supabase-cred-assessment"; module="supabase_assessor" ;;
+            *)
+              echo "::error::Unknown package prefix in tag '$TAG'"; exit 1 ;;
+          esac
+
+          # Version in the tag must match __version__ in the source package.
+          src_version="$(python -c "import ast,pathlib,sys; \
+            t=pathlib.Path('$dir/$module/__init__.py').read_text(); \
+            m=[n for n in ast.walk(ast.parse(t)) if isinstance(n,ast.Assign) \
+               and any(getattr(x,'id','')=='__version__' for x in n.targets)]; \
+            print(m[0].value.value if m else '')")"
+          if [[ "$src_version" != "$version" ]]; then
+            echo "::error::Tag version '$version' does not match ${module}.__version__ '$src_version'"
+            exit 1
+          fi
+
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            prerelease="false"
+          else
+            prerelease="true"
+          fi
+
+          {
+            echo "name=$pkg"
+            echo "dir=$dir"
+            echo "module=$module"
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved $pkg $version (prerelease=$prerelease) in $dir"
+
+  build:
+    name: Build distributions
+    needs: resolve
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tooling
+        run: python -m pip install "build==1.2.2.post1" "twine==6.0.1"
+
+      - name: Build sdist and wheel
+        run: python -m build --outdir dist "${{ needs.resolve.outputs.dir }}"
+
+      - name: Check distribution metadata
+        run: twine check dist/*
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload distribution artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/*
+          retention-days: 7
+
+  github-release:
+    name: Publish GitHub Release
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          TITLE: ${{ needs.resolve.outputs.name }} v${{ needs.resolve.outputs.version }}
+          PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          args=(--title "$TITLE" --generate-notes --verify-tag)
+          if [[ "$PRERELEASE" == "true" ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "$TAG" "${args[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            dist/*.whl dist/*.tar.gz dist/SHA256SUMS
+
+  publish-testpypi:
+    name: Publish to TestPyPI (pre-release)
+    needs: [resolve, build, github-release]
+    if: needs.resolve.outputs.prerelease == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/${{ needs.resolve.outputs.name }}
+    permissions:
+      id-token: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Remove non-package files
+        run: rm -f dist/SHA256SUMS
+
+      - name: Publish to TestPyPI (Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    name: Publish to PyPI (final release)
+    needs: [resolve, build, github-release]
+    if: needs.resolve.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/${{ needs.resolve.outputs.name }}
+    permissions:
+      id-token: write
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Remove non-package files
+        run: rm -f dist/SHA256SUMS
+
+      - name: Publish to PyPI (Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1

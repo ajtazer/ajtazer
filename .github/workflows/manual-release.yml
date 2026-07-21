@@ -1,0 +1,203 @@
+name: Manual Release
+
+# Operator-driven release for either package in this monorepo. Bumps the
+# single-sourced version, runs tests, builds, publishes a GitHub Release, and
+# (optionally) publishes to PyPI/TestPyPI via OIDC Trusted Publishing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Package to release
+        type: choice
+        required: true
+        options:
+          - firebase-impact-tool
+          - supabase-credential-assessor
+      version:
+        description: New version, e.g. 1.2.0 or 1.2.0rc1
+        type: string
+        required: true
+      prerelease:
+        description: Mark as a pre-release
+        type: boolean
+        default: false
+      draft:
+        description: Create the GitHub Release as a draft
+        type: boolean
+        default: false
+      publish_to_index:
+        description: Publish to PyPI (final) / TestPyPI (pre-release)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manual-release-${{ github.event.inputs.package }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Bump, test, build & release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      name: ${{ steps.meta.outputs.name }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      publish: ${{ steps.meta.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve package and validate version
+        id: meta
+        env:
+          PACKAGE: ${{ github.event.inputs.package }}
+          VERSION: ${{ github.event.inputs.version }}
+          PRERELEASE: ${{ github.event.inputs.prerelease }}
+          PUBLISH: ${{ github.event.inputs.publish_to_index }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([._-]?(a|b|rc|alpha|beta|dev|post)[0-9]*)?$ ]]; then
+            echo "::error::Invalid version '$VERSION'"; exit 1
+          fi
+          case "$PACKAGE" in
+            firebase-impact-tool)
+              dir="tools/firebase-cred-impact"; module="firebase_impact" ;;
+            supabase-credential-assessor)
+              dir="tools/supabase-cred-assessment"; module="supabase_assessor" ;;
+            *) echo "::error::Unknown package '$PACKAGE'"; exit 1 ;;
+          esac
+          {
+            echo "name=$PACKAGE"
+            echo "dir=$dir"
+            echo "module=$module"
+            echo "tag=${PACKAGE}-v${VERSION}"
+            echo "prerelease=$PRERELEASE"
+            echo "publish=$PUBLISH"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Bump version in package __init__
+        env:
+          DIR: ${{ steps.meta.outputs.dir }}
+          MODULE: ${{ steps.meta.outputs.module }}
+          VERSION: ${{ github.event.inputs.version }}
+        run: |
+          python - <<'PY'
+          import os, pathlib, re
+          init = pathlib.Path(os.environ["DIR"]) / os.environ["MODULE"] / "__init__.py"
+          text = init.read_text()
+          new = re.sub(r'__version__\s*=\s*"[^"]*"',
+                       f'__version__ = "{os.environ["VERSION"]}"', text, count=1)
+          assert new != text, "no __version__ assignment found to update"
+          init.write_text(new)
+          print(f"Set {os.environ['MODULE']}.__version__ = {os.environ['VERSION']}")
+          PY
+
+      - name: Install package with dev tooling
+        run: python -m pip install "./${{ steps.meta.outputs.dir }}[dev]"
+
+      - name: Run tests
+        run: python -m pytest "${{ steps.meta.outputs.dir }}/tests" -q
+
+      - name: Build sdist and wheel
+        run: python -m build --outdir dist "${{ steps.meta.outputs.dir }}"
+
+      - name: Check distribution metadata
+        run: twine check dist/*
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Commit version bump
+        env:
+          DIR: ${{ steps.meta.outputs.dir }}
+          MODULE: ${{ steps.meta.outputs.module }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$DIR/$MODULE/__init__.py"
+          if git diff --cached --quiet; then
+            echo "Version already at target; nothing to commit."
+          else
+            git commit -m "release: $TAG"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Upload distribution artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/*
+          retention-days: 7
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          TITLE: ${{ steps.meta.outputs.name }} v${{ github.event.inputs.version }}
+          PRERELEASE: ${{ github.event.inputs.prerelease }}
+          DRAFT: ${{ github.event.inputs.draft }}
+        run: |
+          set -euo pipefail
+          args=(--title "$TITLE" --generate-notes --target "$GITHUB_SHA")
+          [[ "$PRERELEASE" == "true" ]] && args+=(--prerelease)
+          [[ "$DRAFT" == "true" ]] && args+=(--draft)
+          gh release create "$TAG" "${args[@]}" \
+            --repo "$GITHUB_REPOSITORY" \
+            dist/*.whl dist/*.tar.gz dist/SHA256SUMS
+
+  publish-testpypi:
+    name: Publish to TestPyPI
+    needs: build
+    if: needs.build.outputs.publish == 'true' && needs.build.outputs.prerelease == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/p/${{ needs.build.outputs.name }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+      - run: rm -f dist/SHA256SUMS
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: build
+    if: needs.build.outputs.publish == 'true' && needs.build.outputs.prerelease != 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/${{ needs.build.outputs.name }}
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+      - run: rm -f dist/SHA256SUMS
+      - uses: pypa/gh-action-pypi-publish@release/v1

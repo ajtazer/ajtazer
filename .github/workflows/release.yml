@@ -150,7 +150,7 @@ jobs:
     if: needs.resolve.outputs.prerelease == 'true'
     runs-on: ubuntu-latest
     environment:
-      name: testpypi
+      name: testpypi-${{ needs.resolve.outputs.name }}
       url: https://test.pypi.org/p/${{ needs.resolve.outputs.name }}
     permissions:
       id-token: write
@@ -175,7 +175,7 @@ jobs:
     if: needs.resolve.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
     environment:
-      name: pypi
+      name: pypi-${{ needs.resolve.outputs.name }}
       url: https://pypi.org/p/${{ needs.resolve.outputs.name }}
     permissions:
       id-token: write

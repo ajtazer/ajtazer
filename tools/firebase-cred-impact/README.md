@@ -191,7 +191,9 @@ prerelease / draft / publish-to-index toggles.
 
 > **One-time setup:** on PyPI (and TestPyPI) add a *Trusted Publisher* for this
 > package pointing at repo `ajtazer/ajtazer`, workflow `release.yml`, and
-> environment `pypi` (respectively `testpypi`).
+> environment `pypi-firebase-impact-tool` (respectively
+> `testpypi-firebase-impact-tool`). Each package uses its own environment so the
+> two configs stay distinct — PyPI rejects duplicate pending-publisher configs.
 
 ---
 

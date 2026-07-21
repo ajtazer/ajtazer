@@ -170,7 +170,7 @@ jobs:
     if: needs.build.outputs.publish == 'true' && needs.build.outputs.prerelease == 'true'
     runs-on: ubuntu-latest
     environment:
-      name: testpypi
+      name: testpypi-${{ needs.build.outputs.name }}
       url: https://test.pypi.org/p/${{ needs.build.outputs.name }}
     permissions:
       id-token: write
@@ -190,7 +190,7 @@ jobs:
     if: needs.build.outputs.publish == 'true' && needs.build.outputs.prerelease != 'true'
     runs-on: ubuntu-latest
     environment:
-      name: pypi
+      name: pypi-${{ needs.build.outputs.name }}
       url: https://pypi.org/p/${{ needs.build.outputs.name }}
     permissions:
       id-token: write

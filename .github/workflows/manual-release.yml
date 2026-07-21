@@ -99,9 +99,9 @@ jobs:
           import os, pathlib, re
           init = pathlib.Path(os.environ["DIR"]) / os.environ["MODULE"] / "__init__.py"
           text = init.read_text()
-          new = re.sub(r'__version__\s*=\s*"[^"]*"',
-                       f'__version__ = "{os.environ["VERSION"]}"', text, count=1)
-          assert new != text, "no __version__ assignment found to update"
+          new, n = re.subn(r'__version__\s*=\s*"[^"]*"',
+                           f'__version__ = "{os.environ["VERSION"]}"', text, count=1)
+          assert n == 1, "no __version__ assignment found to update"
           init.write_text(new)
           print(f"Set {os.environ['MODULE']}.__version__ = {os.environ['VERSION']}")
           PY

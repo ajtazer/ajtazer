@@ -1,11 +1,18 @@
+## 👋 नमस्ते · Namaste
 
-## 👋 नमस्ते - Namaste 👋
+![Visitor Count](https://komarev.com/ghpvc/?username=AJTAZER&style=for-the-badge)
+[![X](https://img.shields.io/badge/@aj__tazer-000000?style=for-the-badge&logo=x&logoColor=white)](https://twitter.com/aj_tazer)
+[![Gmail](https://img.shields.io/badge/anujrawatworks%40gmail.com-EA4335?style=for-the-badge&logo=gmail&logoColor=white)](mailto:anujrawatworks@gmail.com)
 
-![Visitor Count](https://komarev.com/ghpvc/?username=ajtazer&style=for-the-badge)
-[![Twitter Badge](https://img.shields.io/badge/-@aj_tazer-1ca0f1?style=flat-square&labelColor=1ca0f1&logo=twitter&logoColor=white&link=https://twitter.com/aj_tazer)](https://twitter.com/aj_tazer)
-[![Gmail Badge](https://img.shields.io/badge/-anujrawatworks@gmail.com-c14438?style=flat-square&logo=Gmail&logoColor=white&link=mailto:anujrawatworks@gmail.com)](mailto:anujrawatworks@gmail.com)
+---
 
-## Me fr
-<a href="https://myanimelist.net/profile/ajtazer"><img src="https://c.tenor.com/ZNMWudRKW3YAAAAd/fujiwara-chika-dance.gif" width="640" height="360"/></a>
+## Me fr (tap fujiwara for MAL)
 
-![Howz it Going](https://github-readme-stats.vercel.app/api?username=AJTAZER&show_icons=true&theme=tokyonight)
+<a href="https://myanimelist.net/profile/ajtazer">
+  <img src="https://c.tenor.com/ZNMWudRKW3YAAAAd/fujiwara-chika-dance.gif" width="640" alt="Chika Dance"/>
+</a>
+
+---
+> *Building in private lately... The green squares don't tell the whole story.* 
+
+![](https://github-profile-summary-cards.vercel.app/api/cards/profile-details?username=AJTAZER&theme=tokyonight&animation=draw)

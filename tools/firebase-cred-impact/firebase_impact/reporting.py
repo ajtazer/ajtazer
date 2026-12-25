@@ -295,8 +295,8 @@ def _render_markdown(result: AssessmentResult) -> str:
 # --------------------------------------------------------------------------- #
 _RISK_COLORS = {
     RiskLevel.CRITICAL: "#b00020",
-    RiskLevel.HIGH: "#d84315",
-    RiskLevel.MEDIUM: "#f9a825",
+    RiskLevel.HIGH: "#c93f12",
+    RiskLevel.MEDIUM: "#9a6700",
     RiskLevel.LOW: "#2e7d32",
     RiskLevel.INFO: "#546e7a",
 }
@@ -347,7 +347,7 @@ def _render_html(result: AssessmentResult) -> str:
   th {{ background:#8881; }}
   code {{ background:#8882; padding:.1rem .3rem; border-radius:4px; }}
   .card {{ border:1px solid #8883; border-radius:10px; padding:1rem 1.2rem; margin:1rem 0; }}
-  .muted {{ color:#888; font-size:.85rem; }}
+  .muted {{ opacity:.75; font-size:.85rem; }}
   ul {{ margin:.4rem 0; }}
 </style></head><body>
 <h1>Firebase Exposed-Credential Impact Assessment</h1>

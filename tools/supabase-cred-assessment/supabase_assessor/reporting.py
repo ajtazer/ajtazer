@@ -22,8 +22,8 @@ from .phase7_matrix import matrix_headers, matrix_rows
 # Colour used per severity in the HTML report and severity badges.
 _SEVERITY_COLOR: dict[Severity, str] = {
     Severity.CRITICAL: "#b00020",
-    Severity.HIGH: "#d84315",
-    Severity.MEDIUM: "#f9a825",
+    Severity.HIGH: "#c93f12",
+    Severity.MEDIUM: "#9a6700",
     Severity.LOW: "#2e7d32",
     Severity.INFO: "#546e7a",
 }
@@ -297,7 +297,7 @@ def _render_html(assessment: Assessment, summary: dict) -> str:
   th {{ background:#1c1f26; }}
   .badge {{ color:#fff; padding:.1rem .5rem; border-radius:10px;
            font-size:.7rem; vertical-align:middle; }}
-  .finding {{ background:#161922; border-left:4px solid #444;
+  .finding {{ background:#161922; border:1px solid #2a2f3a;
              padding:.6rem 1rem; margin:.8rem 0; border-radius:6px; }}
   .mitig {{ color:#9fd; }}
   .cell {{ text-align:center; font-weight:700; }}
@@ -305,7 +305,7 @@ def _render_html(assessment: Assessment, summary: dict) -> str:
   .cell-denied,.cell-unauthorized {{ color:#e57373; }}
   .cell-not_found {{ color:#888; }}
   .cell-error,.cell-inconclusive,.cell-unknown {{ color:#ffb74d; }}
-  .cell-skipped,.cell-not_tested {{ color:#555; }}
+  .cell-skipped,.cell-not_tested {{ color:#7d8899; }}
   .muted {{ color:#9aa; font-size:.85rem; }}
 </style></head><body>
 <h1>Supabase Credential Impact Assessment</h1>

@@ -75,8 +75,8 @@
   .cell { text-align: center; font-weight: 700; }
   .c-success { color: #66bb6a; } .c-denied, .c-unauthorized { color: #ef5350; }
   .c-not_found { color: #8a94a6; } .c-error, .c-inconclusive, .c-unknown { color: #ffb74d; }
-  .c-skipped, .c-not_tested { color: #55606f; }
-  .finding { background: #141824; border-left: 4px solid #444;
+  .c-skipped, .c-not_tested { color: #7d8899; }
+  .finding { background: #141824; border: 1px solid #2a3140;
              border-radius: 6px; padding: .6rem 1rem; margin: .7rem 0; }
   .muted { color: #8a94a6; font-size: .82rem; }
   #log { max-height: 200px; overflow-y: auto; }
@@ -515,7 +515,7 @@ function buildFindings() {
 // ---- Rendering ------------------------------------------------------------
 const SYM = { success: "✔", denied: "✖", unauthorized: "401", not_found: "404",
   error: "!", skipped: "–", not_tested: "·", blocked: "⨯", inconclusive: "~", unknown: "?" };
-const RISK_COLOR = { critical: "#b00020", high: "#d84315", medium: "#f9a825",
+const RISK_COLOR = { critical: "#b00020", high: "#c93f12", medium: "#9a6700",
   low: "#2e7d32", info: "#546e7a" };
 
 function render() {

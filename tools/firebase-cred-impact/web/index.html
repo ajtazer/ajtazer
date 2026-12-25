@@ -9,12 +9,15 @@
     color-scheme: light dark;
     --bg: #0f1216; --panel: #171b21; --border: #2a313b; --fg: #e6e9ee;
     --muted: #9aa4b2; --accent: #4f9cf9; --ok: #2ecc71; --warn: #f1c40f;
-    --bad: #e74c3c; --info: #5dade2; --code: #11151a;
+    --bad: #ff8577; --info: #5dade2; --code: #11151a;
+    /* Fills that carry white text, in both themes. */
+    --accent-fill: #1f6fd6; --bad-fill: #c0392b;
   }
   @media (prefers-color-scheme: light) {
     :root {
       --bg: #f5f7fa; --panel: #ffffff; --border: #d7dee7; --fg: #1a1f26;
-      --muted: #5b6673; --code: #f0f3f7;
+      --muted: #5b6673; --code: #f0f3f7; --accent: #1f6fd6; --ok: #17693a;
+      --warn: #7a5200; --bad: #b3261e; --info: #1b5e8a;
     }
   }
   * { box-sizing: border-box; }
@@ -28,8 +31,8 @@
   p.lead { color: var(--muted); margin-top: .2rem; }
   .panel { background: var(--panel); border: 1px solid var(--border);
            border-radius: 12px; padding: 1rem 1.15rem; margin: 1rem 0; }
-  .banner { border-left: 4px solid var(--accent); }
-  .banner.danger { border-left-color: var(--bad); }
+  .banner { background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+            border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
   label { display: block; font-size: .82rem; color: var(--muted); margin: .55rem 0 .2rem; }
   input, textarea {
     width: 100%; background: var(--code); color: var(--fg);
@@ -41,24 +44,25 @@
   @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
   .row { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; margin-top: 1rem; }
   button {
-    background: var(--accent); color: #fff; border: 0; border-radius: 8px;
+    background: var(--accent-fill); color: #fff; border: 0; border-radius: 8px;
     padding: .6rem 1.1rem; font-size: .92rem; font-weight: 600; cursor: pointer;
   }
   button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--border); }
-  button.danger { background: var(--bad); }
+  button.danger { background: var(--bad-fill); }
   button:disabled { opacity: .5; cursor: not-allowed; }
   table { border-collapse: collapse; width: 100%; margin-top: .4rem; }
   th, td { border: 1px solid var(--border); padding: .45rem .6rem; text-align: left;
            font-size: .88rem; vertical-align: top; }
   th { background: color-mix(in srgb, var(--panel) 70%, var(--fg) 6%); }
   .tag { display: inline-block; padding: .08rem .5rem; border-radius: 999px;
-         font-size: .74rem; font-weight: 700; }
-  .t-ok { background: color-mix(in srgb, var(--ok) 25%, transparent); color: var(--ok); }
-  .t-bad { background: color-mix(in srgb, var(--bad) 22%, transparent); color: var(--bad); }
-  .t-crit { background: var(--bad); color: #fff; }
-  .t-warn { background: color-mix(in srgb, var(--warn) 25%, transparent); color: color-mix(in srgb, var(--warn) 75%, #000); }
-  .t-info { background: color-mix(in srgb, var(--info) 22%, transparent); color: var(--info); }
-  .t-skip { background: color-mix(in srgb, var(--muted) 22%, transparent); color: var(--muted); }
+         font-size: .74rem; font-weight: 700;
+         background: color-mix(in srgb, currentColor 15%, transparent); }
+  .t-ok { color: var(--ok); }
+  .t-bad { color: var(--bad); }
+  .t-crit { background: var(--bad-fill); color: #fff; }
+  .t-warn { color: var(--warn); }
+  .t-info { color: var(--info); }
+  .t-skip { color: var(--muted); }
   code, pre { background: var(--code); border-radius: 6px; font-family: ui-monospace, Menlo, monospace; }
   code { padding: .08rem .35rem; font-size: .84rem; }
   pre { padding: .75rem .9rem; overflow-x: auto; font-size: .82rem; border: 1px solid var(--border); white-space: pre-wrap; word-break: break-all; }
@@ -512,8 +516,8 @@ function cliFor(cfg, opts = {}) {
 function overallRisk(states) {
   const has = (v) => states.includes(v);
   if (has("accessible-write")) return ["CRITICAL", "#b00020"];
-  if (has("accessible")) return ["HIGH", "#d84315"];
-  if (has("reachable")) return ["MEDIUM", "#f9a825"];
+  if (has("accessible")) return ["HIGH", "#c93f12"];
+  if (has("reachable")) return ["MEDIUM", "#9a6700"];
   if (has("auth_required") || has("denied")) return ["LOW", "#2e7d32"];
   return ["INFO", "#546e7a"];
 }

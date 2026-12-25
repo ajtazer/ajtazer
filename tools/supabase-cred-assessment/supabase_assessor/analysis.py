@@ -102,10 +102,15 @@ def build_findings(assessment: Assessment) -> None:
         )
 
     # --- Readable data surface ---
+    # A 2xx SELECT only proves exposure if it actually returned a row. An empty
+    # body (200 []) is the secure RLS default — reachable, but nothing exposed —
+    # so it is reported separately as INFO below, never as "publicly readable".
     readable = [
         r
         for r in assessment.resources
-        if r.kind in {"table", "view"} and r.select is AccessResult.SUCCESS
+        if r.kind in {"table", "view"}
+        and r.select is AccessResult.SUCCESS
+        and r.select_row_present
     ]
     if readable:
         sev = (
@@ -118,13 +123,42 @@ def build_findings(assessment: Assessment) -> None:
                 title=f"{len(readable)} relation(s) readable with this credential",
                 severity=sev,
                 description=(
-                    "SELECT succeeded on the listed relations. For an anon key "
-                    "this means the data is publicly readable."
+                    "SELECT returned at least one row on the listed relations. "
+                    "For an anon key this means the data is publicly readable."
                 ),
                 affected=[r.name for r in readable],
                 recommendation=(
                     "Review Row Level Security policies on each relation; "
                     "restrict or rotate as appropriate."
+                ),
+            )
+        )
+
+    reachable_empty = [
+        r
+        for r in assessment.resources
+        if r.kind in {"table", "view"}
+        and r.select is AccessResult.SUCCESS
+        and not r.select_row_present
+    ]
+    if reachable_empty:
+        findings.append(
+            Finding(
+                title=(
+                    f"{len(reachable_empty)} relation(s) reachable but returned "
+                    "no rows"
+                ),
+                severity=Severity.INFO,
+                description=(
+                    "SELECT was accepted but returned zero rows — the "
+                    "expected result when Row Level Security is enabled with no "
+                    "anon policy, or when the relation is simply empty. No data "
+                    "was exposed through this credential."
+                ),
+                affected=[r.name for r in reachable_empty],
+                recommendation=(
+                    "Confirm an RLS policy (not mere emptiness) withheld the "
+                    "rows, and keep RLS enabled on every exposed relation."
                 ),
             )
         )

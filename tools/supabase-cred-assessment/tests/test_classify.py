@@ -23,6 +23,7 @@ def _resp(code: int) -> Response:
         (404, AccessResult.NOT_FOUND),
         (406, AccessResult.SUCCESS),
         (409, AccessResult.PERMISSION_DENIED),
+        (429, AccessResult.UNKNOWN),
         (500, AccessResult.ERROR),
     ],
 )

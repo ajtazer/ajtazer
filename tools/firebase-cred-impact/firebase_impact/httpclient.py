@@ -144,7 +144,7 @@ class AsyncHttpClient:
                         logger.debug(
                             "Transient %s from %s; retry %d after %ss",
                             response.status_code,
-                            url,
+                            _mask_url(url),
                             attempt,
                             backoff,
                         )
@@ -157,7 +157,7 @@ class AsyncHttpClient:
                         backoff = 2 ** (attempt - 1)
                         logger.debug(
                             "Transport error for %s (%s); retry %d after %ss",
-                            url,
+                            _mask_url(url),
                             last_error,
                             attempt,
                             backoff,

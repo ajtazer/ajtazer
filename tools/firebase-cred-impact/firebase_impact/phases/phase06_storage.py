@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import secrets
 
+from ..classify import classify
 from ..context import PhaseContext
 from ..logging_setup import get_logger
 from ..models import AccessState, PhaseResult
@@ -54,7 +55,7 @@ async def run(ctx: PhaseContext) -> PhaseResult:
         phase=PHASE_NAME,
         description="Storage object listing probe (maxResults=1)",
     )
-    list_state = _classify(listing.status_code)
+    list_state = classify(listing.status_code)
     result.states["list"] = list_state
     result.findings["public_listing"] = list_state.value
     if list_state is AccessState.ACCESSIBLE:
@@ -69,9 +70,14 @@ async def run(ctx: PhaseContext) -> PhaseResult:
         phase=PHASE_NAME,
         description="Storage read-permission probe (nonexistent object metadata)",
     )
-    read_state = _classify(read.status_code)
+    # The probed object is near-certainly absent and the bucket is already known
+    # to exist, so a 404 here means the read itself was permitted (public read);
+    # a genuine denial surfaces as a 403.
+    read_state = classify(read.status_code, missing_is_accessible=True)
     result.states["read"] = read_state
     result.findings["public_read"] = read_state.value
+    if read_state is AccessState.ACCESSIBLE:
+        result.notes.append("Bucket permits UNAUTHENTICATED object read (public read).")
 
     # -- Upload / delete (guarded) ---------------------------------------- #
     if not ctx.storage_write:
@@ -131,7 +137,7 @@ async def _probe_upload_delete(
         phase=PHASE_NAME,
         description="ACTIVE storage upload probe (disposable object)",
     )
-    upload_state = _classify(up.status_code)
+    upload_state = classify(up.status_code)
 
     delete_state = AccessState.SKIPPED
     if up.ok:
@@ -142,22 +148,8 @@ async def _probe_upload_delete(
             phase=PHASE_NAME,
             description="ACTIVE storage delete probe / cleanup of uploaded object",
         )
-        delete_state = _classify(dele.status_code)
+        delete_state = classify(dele.status_code)
         logger.info(
             "Storage upload probe succeeded; cleanup delete => %s", delete_state.value
         )
     return upload_state, delete_state
-
-
-def _classify(status: int | None) -> AccessState:
-    if status is None:
-        return AccessState.ERROR
-    if status in (200, 204):
-        return AccessState.ACCESSIBLE
-    if status == 401:
-        return AccessState.AUTH_REQUIRED
-    if status == 403:
-        return AccessState.DENIED
-    if status == 404:
-        return AccessState.NOT_FOUND
-    return AccessState.UNKNOWN

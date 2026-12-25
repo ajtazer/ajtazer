@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import secrets
 
+from ..classify import classify
 from ..context import PhaseContext
 from ..logging_setup import get_logger
 from ..models import AccessState, PhaseResult
@@ -52,7 +53,7 @@ async def run(ctx: PhaseContext) -> PhaseResult:
 
     result.findings["available"] = True
     result.states["available"] = AccessState.ACCESSIBLE
-    read_state = _classify(read.status_code)
+    read_state = classify(read.status_code)
     result.states["read"] = read_state
     result.findings["public_read"] = read_state.value
     if read_state is AccessState.ACCESSIBLE:
@@ -86,7 +87,7 @@ async def _probe_write(ctx: PhaseContext, base: str) -> AccessState:
         phase=PHASE_NAME,
         description="ACTIVE RTDB write probe (disposable node)",
     )
-    state = _classify(resp.status_code)
+    state = classify(resp.status_code)
     if resp.ok:
         await ctx.client.request(
             "DELETE",
@@ -96,17 +97,3 @@ async def _probe_write(ctx: PhaseContext, base: str) -> AccessState:
         )
         logger.info("RTDB write probe succeeded and was cleaned up.")
     return state
-
-
-def _classify(status: int | None) -> AccessState:
-    if status is None:
-        return AccessState.ERROR
-    if status == 200:
-        return AccessState.ACCESSIBLE
-    if status == 401:
-        return AccessState.AUTH_REQUIRED
-    if status == 403:
-        return AccessState.DENIED
-    if status == 404:
-        return AccessState.NOT_FOUND
-    return AccessState.UNKNOWN

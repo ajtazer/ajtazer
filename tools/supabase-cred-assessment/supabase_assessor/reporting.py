@@ -304,7 +304,7 @@ def _render_html(assessment: Assessment, summary: dict) -> str:
   .cell-success {{ color:#4caf50; }}
   .cell-denied,.cell-unauthorized {{ color:#e57373; }}
   .cell-not_found {{ color:#888; }}
-  .cell-error {{ color:#ffb74d; }}
+  .cell-error,.cell-inconclusive,.cell-unknown {{ color:#ffb74d; }}
   .cell-skipped,.cell-not_tested {{ color:#555; }}
   .muted {{ color:#9aa; font-size:.85rem; }}
 </style></head><body>

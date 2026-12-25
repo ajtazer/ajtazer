@@ -69,6 +69,7 @@ def build(
             "Write": _v(rtdb, "write", rtdb_na),
         },
         "Storage": {
+            "List": _v(storage, "list", storage_na),
             "Read": _v(storage, "read", storage_na),
             "Upload": _v(storage, "upload", storage_na),
             "Delete": _v(storage, "delete", storage_na),

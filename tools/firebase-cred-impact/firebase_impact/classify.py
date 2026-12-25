@@ -1,9 +1,8 @@
-"""Shared HTTP-status → access-verdict classifier for every Firebase phase.
+"""Shared interpretation of Google responses: status codes and error bodies.
 
 Keeping this in one place (mirroring the Supabase tool's ``classify`` module)
-guarantees Firestore, Realtime Database and Storage interpret status codes
-identically, so the privilege matrix stays consistent. Each phase previously
-carried its own drifting copy of this logic.
+guarantees every phase reads the same response the same way, so the privilege
+matrix stays consistent. Each phase previously carried its own drifting copy.
 """
 
 from __future__ import annotations
@@ -37,3 +36,22 @@ def classify(status: int | None, *, missing_is_accessible: bool = False) -> Acce
             AccessState.ACCESSIBLE if missing_is_accessible else AccessState.NOT_FOUND
         )
     return AccessState.UNKNOWN
+
+
+def error_code(payload: object) -> str | None:
+    """Return the machine-readable code from a Google API error body, if any.
+
+    API-key errors carry it in ``details[].reason``; their ``message`` is prose
+    ("API key not valid. Please pass a valid API key."). Identity Toolkit puts the
+    code first in ``message`` ("WEAK_PASSWORD : Password should be at least ...").
+    """
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if not isinstance(error, dict):
+        return None
+    for detail in error.get("details") or []:
+        if isinstance(detail, dict) and detail.get("reason"):
+            return str(detail["reason"])
+    message = str(error.get("message") or "")
+    if message.startswith(("API key not valid", "API key expired")):
+        return "API_KEY_INVALID"
+    return message.split(" : ")[0] or error.get("status")

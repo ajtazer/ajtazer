@@ -61,6 +61,7 @@ def synthesize(result: AssessmentResult) -> None:
     # Storage
     st = matrix.get("Storage", {})
     s = max(
+        score(st.get("List", "")),
         score(st.get("Read", "")),
         score(st.get("Upload", ""), write=True),
         score(st.get("Delete", ""), write=True),
@@ -115,7 +116,7 @@ def _exec_summary(result: AssessmentResult, peak: int) -> str:
         4: "The exposed credential grants UNAUTHENTICATED WRITE access to project data — this is a critical exposure requiring immediate remediation.",
         3: "The exposed credential grants UNAUTHENTICATED READ access to project data and/or self-service authentication — a high-severity exposure.",
         2: "The exposed credential exposes reachable but access-controlled services; limited unauthenticated surface was observed.",
-        1: "The exposed credential is live but the assessed data-plane services appear to enforce authentication.",
+        1: "No unauthenticated data access was observed; the assessed data-plane services appear to enforce authentication.",
         0: "No unauthenticated data-plane access was observed for the assessed services.",
     }[peak]
 
@@ -146,7 +147,7 @@ def _mitigations(result: AssessmentResult) -> list[str]:
             'Realtime Database: replace permissive rules with `{ "rules": { ".read": "auth != null", ".write": "auth != null" } }` '
             "and review historical access logs."
         )
-    if open_("Storage", "Read") or open_("Storage", "Upload"):
+    if any(open_("Storage", cap) for cap in ("List", "Read", "Upload")):
         m.append(
             "Cloud Storage: restrict Storage Security Rules to authenticated principals and "
             "review bucket contents for sensitive objects."

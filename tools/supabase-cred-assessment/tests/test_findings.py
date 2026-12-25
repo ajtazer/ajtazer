@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import asyncio
 
-from supabase_assessor import phase4_database
+import pytest
+
+from supabase_assessor import phase4_database, phase5_storage
 from supabase_assessor.analysis import build_findings
 from supabase_assessor.http_client import Response
 from supabase_assessor.models import (
@@ -142,6 +144,21 @@ def test_noop_insert_is_inconclusive() -> None:
         )
     )
     assert perms.insert is AccessResult.INCONCLUSIVE
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [("[]", AccessResult.INCONCLUSIVE), ('[{"name": "a"}]', AccessResult.SUCCESS)],
+)
+def test_empty_bucket_listing_is_not_read_access(body, expected) -> None:
+    """RLS hides storage objects by returning [], exactly as it does table rows."""
+    perms = ResourcePermissions(name="docs", kind="bucket")
+    asyncio.run(
+        phase5_storage._probe_list_objects(
+            _OneShotClient(_resp(200, body)), Assessment(), perms
+        )
+    )
+    assert perms.storage_read is expected
 
 
 def test_rpc_present_is_inconclusive() -> None:

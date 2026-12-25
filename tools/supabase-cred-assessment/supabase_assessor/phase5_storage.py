@@ -108,16 +108,20 @@ async def _probe_list_objects(
             json_body={"prefix": "", "limit": 1, "offset": 0},
         )
         result, detail = classify_response(response)
-        probe.status_code = response.status_code
-        probe.result = result
-        probe.detail = detail
         if result is AccessResult.SUCCESS:
-            perms.storage_read = AccessResult.SUCCESS
             body = response.json()
             # Record only object count/names, never contents.
             if isinstance(body, list):
                 probe.sample = {"object_count": len(body)}
-        elif perms.storage_read is not AccessResult.SUCCESS:
+            if not body:
+                # RLS hides objects by returning [], just as it does table rows.
+                result = AccessResult.INCONCLUSIVE
+                detail = f"{detail} — no objects listed, read not demonstrated"
+        probe.status_code = response.status_code
+        probe.result = result
+        probe.detail = detail
+        # A public bucket is readable whatever its listing says.
+        if perms.storage_read is not AccessResult.SUCCESS:
             perms.storage_read = result
     except Exception as exc:  # noqa: BLE001
         probe.error = str(exc)

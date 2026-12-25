@@ -10,8 +10,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
+import subprocess
+import threading
 from dataclasses import dataclass, field
 from functools import partial
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import httpx
 import pytest
@@ -167,3 +172,86 @@ def test_revoked_key_is_not_reported_live(assess) -> None:
         "denied"
     )
     assert "credential is live" not in result.executive_summary
+
+
+# --- Browser port ----------------------------------------------------------- #
+NODE = shutil.which("node")
+PAGE = Path(__file__).parents[1] / "web" / "index.html"
+
+# Just enough DOM for the page to run, and a fetch() that asks the FakeProject.
+_BROWSER = """
+const make = () => ({style: {}, kids: [], value: "", checked: false,
+  addEventListener() {}, append(...kids) { this.kids.push(...kids); }});
+const nodes = {};
+globalThis.document = {createElement: make, createTextNode: (t) => ({textContent: t, kids: []}),
+  getElementById: (id) => (nodes[id] ??= make())};
+const realFetch = fetch;
+globalThis.fetch = (url, o = {}) => realFetch("%s", {method: "POST",
+  body: JSON.stringify({url, method: o.method || "GET", body: o.body || ""})});
+"""
+_RUN = """
+(async () => {
+  $("projectId").value = "demo-project"; $("apiKey").value = "%s";
+  await run();
+  const find = (n) => n.className === "risk" ? n : n.kids.map(find).find(Boolean);
+  console.log(find($("results")).textContent.toLowerCase());
+})();
+"""
+
+
+def _web_risk(project: FakeProject) -> str:
+    """Run the page's own inline script under Node and return its overall rating."""
+
+    class Bridge(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            call = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            reply = project(
+                httpx.Request(call["method"], call["url"], content=call["body"])
+            )
+            self.send_response(reply.status_code)
+            self.end_headers()
+            self.wfile.write(reply.content)
+
+        def log_message(self, *_args) -> None:
+            pass
+
+    page = PAGE.read_text(encoding="utf-8")
+    script = page.split("<script>")[1].split("</script>")[0]
+    with HTTPServer(("127.0.0.1", 0), Bridge) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/"
+            done = subprocess.run(
+                [str(NODE), "-"],
+                input=_BROWSER % url + script + _RUN % KEY,
+                capture_output=True,
+                encoding="utf-8",
+                timeout=60,
+            )
+        finally:
+            server.shutdown()
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+@pytest.mark.skipif(NODE is None, reason="needs Node.js")
+@pytest.mark.parametrize(
+    ("state", "risk"),
+    [
+        ({}, "low"),
+        ({"firestore": "open"}, "high"),
+        ({"firestore": "absent"}, "low"),
+        ({"storage": ("get",)}, "high"),
+        ({"storage": ("list",)}, "high"),
+        ({"email": True}, "high"),
+        ({"anonymous": True}, "low"),  # needs --active to confirm
+        ({"key_live": False}, "low"),
+        ({"key_live": False, "storage": ("get",)}, "high"),
+    ],
+    ids=str,
+)
+def test_web_port_agrees_with_the_cli(assess, state, risk) -> None:
+    project = FakeProject(**state)
+    assert _web_risk(project) == risk
+    assert project.created == 0
+    assert assess(FakeProject(**state)).overall_risk.value == risk

@@ -12,6 +12,9 @@ flags:
 * ``--active``        enables auth account-creation and Firestore/RTDB write probes.
 * ``--storage-write`` enables the Cloud Storage upload/delete probe.
 
+Nothing is sent until the operator confirms authorization, by typing the project
+id or passing ``--i-am-authorized``. The confirmation is recorded in the report.
+
 Example::
 
     firebase-impact assess \\
@@ -26,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -97,6 +101,30 @@ def _load_config(
         messaging_sender_id=messaging_sender_id,
         database_url=database_url,
     )
+
+
+# --------------------------------------------------------------------------- #
+# Authorization gate
+# --------------------------------------------------------------------------- #
+def _confirm_authorization(target: str, confirmed: bool) -> dict[str, str]:
+    """Require an explicit statement of authorization; return it for the report.
+
+    With no terminal to answer the prompt this aborts, so an unattended run cannot
+    start without the flag.
+    """
+    if not confirmed:
+        typed = typer.prompt(
+            f"Type {target} to confirm you are authorized to assess it "
+            "(or pass --i-am-authorized)"
+        )
+        if typed.strip() != target:
+            console.print("[bold red]Not confirmed.[/bold red] Nothing was sent.")
+            raise typer.Exit(code=2)
+    return {
+        "target": target,
+        "method": "flag" if confirmed else "typed target",
+        "confirmed_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -200,6 +228,12 @@ def assess(
         "--storage-write",
         help="Enable Cloud Storage upload/delete probe (disposable object).",
     ),
+    authorized: bool = typer.Option(
+        False,
+        "--i-am-authorized",
+        help="Confirm you are authorized to assess this project. Without it you are "
+        "asked to type the project id before anything is sent.",
+    ),
     verbose: bool = typer.Option(
         False, "--verbose", "-v", help="Verbose (DEBUG) console logging."
     ),
@@ -255,6 +289,8 @@ def assess(
                 border_style="bold red",
             )
         )
+    authorization = _confirm_authorization(config.project_id, authorized)
+    logger.info("Authorization confirmed: %s", authorization)
     logger.info("Starting assessment in mode: %s", mode)
 
     try:
@@ -267,6 +303,7 @@ def assess(
                 function_names=list(function_name),
                 regions=list(region) or None,
                 console=console,
+                authorization=authorization,
             )
         )
     except KeyboardInterrupt:

@@ -20,7 +20,9 @@ from pathlib import Path
 import httpx
 import pytest
 from rich.console import Console
+from typer.testing import CliRunner
 
+from supabase_assessor.cli import app
 from supabase_assessor.orchestrator import run_assessment
 
 URL = "https://abcdefghijklmnop.supabase.co"
@@ -97,6 +99,51 @@ def assess(monkeypatch, tmp_path):
         )
 
     return run
+
+
+# --- Authorization gate ----------------------------------------------------- #
+@pytest.fixture
+def cli(monkeypatch, tmp_path):
+    """Run the real CLI against a locked-down project; returns (result, requests, report)."""
+
+    def run(*args: str, typed: str = ""):
+        requests: list[httpx.Request] = []
+        project = FakeProject()
+
+        def record(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return project(request)
+
+        client = partial(_RealAsyncClient, transport=httpx.MockTransport(record))
+        monkeypatch.setattr(httpx, "AsyncClient", client)
+        argv = ["-u", URL, "-k", make_key("anon"), "-o", str(tmp_path), *args]
+        result = CliRunner().invoke(app, argv, input=typed)
+        report = tmp_path / "raw.json"
+        return result, requests, json.loads(report.read_text()) if requests else None
+
+    return run
+
+
+@pytest.mark.parametrize("typed", ["", "\n", "y\n", "other.supabase.co\n"])
+def test_nothing_is_sent_without_authorization(cli, typed) -> None:
+    result, requests, _report = cli(typed=typed)
+    assert result.exit_code != 0
+    assert requests == []
+
+
+@pytest.mark.parametrize(
+    ("args", "typed", "method"),
+    [
+        (["--i-am-authorized"], "", "flag"),
+        ([], "abcdefghijklmnop.supabase.co\n", "typed target"),
+    ],
+)
+def test_authorization_is_recorded_in_the_report(cli, args, typed, method) -> None:
+    result, requests, report = cli(*args, typed=typed)
+    assert result.exit_code == 0, result.output
+    assert requests
+    assert report["authorization"]["method"] == method
+    assert report["authorization"]["target"] == "abcdefghijklmnop.supabase.co"
 
 
 # --- Browser port ----------------------------------------------------------- #

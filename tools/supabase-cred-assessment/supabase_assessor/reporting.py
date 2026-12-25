@@ -69,6 +69,14 @@ def write_reports(assessment: Assessment, out_dir: Path) -> dict[str, Path]:
     return paths
 
 
+def _authorization(assessment: Assessment) -> str:
+    """Describe the recorded confirmation in one line."""
+    auth = assessment.authorization
+    if not auth:
+        return "not recorded"
+    return f"confirmed for {auth['target']} by {auth['method']}, {auth['confirmed_at']}"
+
+
 def _build_summary(assessment: Assessment) -> dict:
     """Assemble the compact machine-readable summary."""
     return {
@@ -77,6 +85,7 @@ def _build_summary(assessment: Assessment) -> dict:
         "finished_at": assessment.finished_at,
         "supabase_url": assessment.supabase_url,
         "key_fingerprint": assessment.key_fingerprint,
+        "authorization": assessment.authorization,
         "overall_risk": assessment.overall_risk.value,
         "credential": {
             "kind": assessment.jwt.key_kind,
@@ -112,6 +121,7 @@ def _render_markdown(assessment: Assessment, summary: dict) -> str:
     add(f"- **Generated:** {assessment.finished_at or assessment.started_at}")
     add(f"- **Target:** `{assessment.supabase_url}`")
     add(f"- **Key fingerprint:** `{assessment.key_fingerprint}`")
+    add(f"- **Authorization:** {_authorization(assessment)}")
     add(f"- **Overall risk:** **{assessment.overall_risk.value.upper()}**\n")
 
     # Executive Summary
@@ -311,7 +321,8 @@ def _render_html(assessment: Assessment, summary: dict) -> str:
 <h1>Supabase Credential Impact Assessment</h1>
 <p class="muted">Generated {esc(assessment.finished_at or assessment.started_at)}
  &middot; Target <code>{esc(assessment.supabase_url)}</code>
- &middot; Fingerprint <code>{esc(assessment.key_fingerprint)}</code></p>
+ &middot; Fingerprint <code>{esc(assessment.key_fingerprint)}</code>
+ &middot; Authorization {esc(_authorization(assessment))}</p>
 <p>Overall risk: <span class="risk">{esc(risk.value.upper())}</span></p>
 
 <h2>Executive Summary</h2>

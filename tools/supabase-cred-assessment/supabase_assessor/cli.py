@@ -5,6 +5,8 @@ Safety posture:
     * ``--write-probes`` opts into non-destructive INSERT/UPDATE/DELETE and
       storage upload/delete validation.
     * ``--active`` opts into auth actions that can create a real user.
+    * Nothing is sent until the operator confirms authorization, by typing the
+      target host or passing ``--i-am-authorized``. It is recorded in the report.
 Both optional flags print an explicit warning before running.
 """
 
@@ -14,6 +16,7 @@ import asyncio
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 import typer
 from rich.console import Console
@@ -41,6 +44,27 @@ def _default_out_dir() -> Path:
     """Compute a timestamped default output directory under ./assessments."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     return Path("assessments") / f"supabase-{stamp}"
+
+
+def _confirm_authorization(target: str, confirmed: bool) -> dict[str, str]:
+    """Require an explicit statement of authorization; return it for the report.
+
+    With no terminal to answer the prompt this aborts, so an unattended run cannot
+    start without the flag.
+    """
+    if not confirmed:
+        typed = typer.prompt(
+            f"Type {target} to confirm you are authorized to assess it "
+            "(or pass --i-am-authorized)"
+        )
+        if typed.strip() != target:
+            console.print("[bold red]Not confirmed.[/bold red] Nothing was sent.")
+            raise typer.Exit(code=2)
+    return {
+        "target": target,
+        "method": "flag" if confirmed else "typed target",
+        "confirmed_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 @app.command()
@@ -75,6 +99,12 @@ def assess(
         help="OPTIONAL: allow auth actions that can create a real user "
         "(signup). Off by default.",
     ),
+    authorized: bool = typer.Option(
+        False,
+        "--i-am-authorized",
+        help="Confirm you are authorized to assess this project. Without it you "
+        "are asked to type the target host before anything is sent.",
+    ),
     verbose: bool = typer.Option(
         False, "--verbose", "-v", help="Verbose console logging (DEBUG)."
     ),
@@ -104,6 +134,11 @@ def assess(
             "user will run. Ensure this is authorized.[/red]"
         )
 
+    authorization = _confirm_authorization(
+        urlsplit(supabase_url).hostname or supabase_url, authorized
+    )
+    log.info("Authorization confirmed: %s", authorization)
+
     try:
         assessment = asyncio.run(
             run_assessment(
@@ -113,6 +148,7 @@ def assess(
                 console=console,
                 write_probes=write_probes,
                 active=active,
+                authorization=authorization,
             )
         )
     except KeyboardInterrupt:  # pragma: no cover - interactive abort

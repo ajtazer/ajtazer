@@ -195,6 +195,7 @@ class AssessmentResult(BaseModel):
     finished_at: Optional[str] = None
     active_mode: bool = False
     storage_write_mode: bool = False
+    authorization: Optional[dict[str, str]] = None  # target, method, confirmed_at
 
     config: dict[str, Any] = Field(default_factory=dict)  # sanitized config
     phases: dict[str, PhaseResult] = Field(default_factory=dict)

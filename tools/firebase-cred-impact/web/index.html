@@ -131,6 +131,9 @@
       disposable object to measure Storage write access (equivalent to
       <code>--storage-write</code>).</span></label>
 
+    <label class="chk strong" style="margin-top:.9rem"><input type="checkbox" id="authorized">
+      <span>I am authorized to assess this project.</span></label>
+
     <div class="row">
       <button id="run" type="button">Run browser checks</button>
       <button class="secondary" id="genCli" type="button">Show equivalent CLI command</button>
@@ -506,6 +509,7 @@ function cliFor(cfg, opts = {}) {
   if (cfg.appId) parts.push(`--app-id ${cfg.appId}`);
   if (opts.active) parts.push("--active");
   if (opts.storageWrite) parts.push("--storage-write");
+  if ($("authorized").checked) parts.push("--i-am-authorized");
   parts.push("-o ./assessment-out");
   return { cli: parts.join(" \\\n    "), text: "run this in the CLI for the full check" };
 }
@@ -559,6 +563,7 @@ function requestConsent(opts) {
 async function run() {
   const cfg = readConfig();
   if (!cfg.projectId || !cfg.apiKey) { $("status").textContent = "Project ID and API Key are required."; return; }
+  if (!$("authorized").checked) { $("status").textContent = "Confirm that you are authorized to assess this project first."; return; }
 
   const opts = { active: $("active").checked, storageWrite: $("storageWrite").checked };
   if (opts.active || opts.storageWrite) {
@@ -625,6 +630,7 @@ $("parseCfg").addEventListener("click", () => {
     const map = { projectId: "projectId", apiKey: "apiKey", authDomain: "authDomain",
       storageBucket: "storageBucket", databaseURL: "databaseURL", appId: "appId" };
     for (const [k, id] of Object.entries(map)) if (o[k]) $(id).value = o[k];
+    $("authorized").checked = false;
     $("status").textContent = "Applied JSON to fields.";
   } catch (e) { $("status").textContent = "Invalid JSON: " + e.message; }
 });
@@ -636,9 +642,11 @@ $("genCli").addEventListener("click", () => {
 });
 $("clear").addEventListener("click", () => {
   for (const id of ["cfg", "projectId", "apiKey", "authDomain", "storageBucket", "databaseURL", "appId"]) $(id).value = "";
-  $("active").checked = false; $("storageWrite").checked = false;
+  for (const id of ["active", "storageWrite", "authorized"]) $(id).checked = false;
   $("results").innerHTML = ""; $("cliPanel").style.display = "none"; $("status").textContent = "";
 });
+// The confirmation is for one project, so changing the target withdraws it.
+$("projectId").addEventListener("input", () => { $("authorized").checked = false; });
 $("run").addEventListener("click", run);
 </script>
 </body>

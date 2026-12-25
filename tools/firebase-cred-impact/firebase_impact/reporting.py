@@ -202,9 +202,18 @@ def write_reports(result: AssessmentResult, out_dir: Path) -> dict[str, Path]:
     }
 
 
+def _authorization(result: AssessmentResult) -> str:
+    """Describe the recorded confirmation in one line."""
+    auth = result.authorization
+    if not auth:
+        return "not recorded"
+    return f"confirmed for {auth['target']} by {auth['method']}, {auth['confirmed_at']}"
+
+
 def _summary(result: AssessmentResult) -> dict:
     return {
         "project_id": result.config.get("project_id"),
+        "authorization": result.authorization,
         "overall_risk": result.overall_risk.value,
         "affected_services": result.affected_services,
         "api_key_valid": (
@@ -236,6 +245,7 @@ def _render_markdown(result: AssessmentResult) -> str:
         f"- **Assessment mode:** {'ACTIVE (mutating probes enabled)' if result.active_mode else 'READ-ONLY'}"
         f"{' + storage-write' if result.storage_write_mode else ''}"
     )
+    a(f"- **Authorization:** {_authorization(result)}")
     a(f"- **Started:** {result.started_at}")
     a(f"- **Finished:** {result.finished_at}\n")
 
@@ -356,6 +366,7 @@ def _render_html(result: AssessmentResult) -> str:
   <p><b>Overall Risk:</b> <span class="risk">{esc(result.overall_risk.value.upper())}</span></p>
   <p><b>Mode:</b> {'ACTIVE (mutating probes)' if result.active_mode else 'READ-ONLY'}
      {'+ storage-write' if result.storage_write_mode else ''}</p>
+  <p><b>Authorization:</b> {esc(_authorization(result))}</p>
   <p class="muted">Started {esc(result.started_at)} · Finished {esc(str(result.finished_at))}</p>
 </div>
 

@@ -56,6 +56,7 @@ async def run_assessment(
     console: Console,
     write_probes: bool = False,
     active: bool = False,
+    authorization: dict[str, str] | None = None,
 ) -> Assessment:
     """Execute all nine phases and write the evidence bundle.
 
@@ -66,6 +67,7 @@ async def run_assessment(
         console: Shared Rich console.
         write_probes: Enable optional non-destructive write/delete validation.
         active: Enable optional real-user auth actions (signup).
+        authorization: The operator's confirmation, recorded in the report.
 
     Returns:
         The fully-populated :class:`Assessment`.
@@ -74,6 +76,7 @@ async def run_assessment(
     assessment = Assessment(
         supabase_url=supabase_url.rstrip("/"),
         key_fingerprint=_fingerprint(supabase_key),
+        authorization=authorization,
     )
 
     # --- Phase 1 (local, no network) runs before we open a client ---

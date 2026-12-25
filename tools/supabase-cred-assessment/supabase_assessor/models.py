@@ -169,6 +169,8 @@ class Assessment:
     supabase_url: str = ""
     # Only a redacted fingerprint of the key is ever stored, never the raw key.
     key_fingerprint: str = ""
+    # The operator's statement of authorization: target, method, confirmed_at.
+    authorization: dict[str, str] | None = None
 
     jwt: JWTAnalysis = field(default_factory=JWTAnalysis)
     project: ProjectInfo = field(default_factory=ProjectInfo)

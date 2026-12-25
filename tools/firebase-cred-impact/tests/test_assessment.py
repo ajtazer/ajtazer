@@ -21,7 +21,9 @@ from pathlib import Path
 import httpx
 import pytest
 from rich.console import Console
+from typer.testing import CliRunner
 
+from firebase_impact.cli import app
 from firebase_impact.models import FirebaseConfig, RiskLevel
 from firebase_impact.orchestrator import run_assessment
 
@@ -174,6 +176,51 @@ def test_revoked_key_is_not_reported_live(assess) -> None:
     assert "credential is live" not in result.executive_summary
 
 
+# --- Authorization gate ----------------------------------------------------- #
+@pytest.fixture
+def cli(monkeypatch, tmp_path):
+    """Run the real CLI against a locked project; returns (result, requests, report)."""
+
+    def run(*args: str, typed: str = ""):
+        requests: list[httpx.Request] = []
+        project = FakeProject()
+
+        def record(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return project(request)
+
+        client = partial(_RealAsyncClient, transport=httpx.MockTransport(record))
+        monkeypatch.setattr(httpx, "AsyncClient", client)
+        argv = ["assess", "-p", "demo-project", "-k", KEY, "-o", str(tmp_path), *args]
+        result = CliRunner().invoke(app, argv, input=typed)
+        report = tmp_path / "raw_results.json"
+        return result, requests, json.loads(report.read_text()) if requests else None
+
+    return run
+
+
+@pytest.mark.parametrize("typed", ["", "\n", "y\n", "other-project\n"])
+def test_nothing_is_sent_without_authorization(cli, typed) -> None:
+    result, requests, _report = cli(typed=typed)
+    assert result.exit_code != 0
+    assert requests == []
+
+
+@pytest.mark.parametrize(
+    ("args", "typed", "method"),
+    [
+        (["--i-am-authorized"], "", "flag"),
+        ([], "demo-project\n", "typed target"),
+    ],
+)
+def test_authorization_is_recorded_in_the_report(cli, args, typed, method) -> None:
+    result, requests, report = cli(*args, typed=typed)
+    assert result.exit_code == 0, result.output
+    assert requests
+    assert report["authorization"]["method"] == method
+    assert report["authorization"]["target"] == "demo-project"
+
+
 # --- Browser port ----------------------------------------------------------- #
 NODE = shutil.which("node")
 PAGE = Path(__file__).parents[1] / "web" / "index.html"
@@ -192,6 +239,7 @@ globalThis.fetch = (url, o = {}) => realFetch("%s", {method: "POST",
 _RUN = """
 (async () => {
   $("projectId").value = "demo-project"; $("apiKey").value = "%s";
+  $("authorized").checked = true;
   await run();
   const find = (n) => n.className === "risk" ? n : n.kids.map(find).find(Boolean);
   console.log(find($("results")).textContent.toLowerCase());

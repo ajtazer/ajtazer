@@ -114,8 +114,9 @@
         <input type="checkbox" id="writeProbes">
         <label for="writeProbes" style="margin:0">
           <span class="warn">--write-probes</span>: non-destructive write
-          validation (empty-array INSERT, impossible-filter UPDATE/DELETE — all
-          affect <strong>zero</strong> rows).
+          validation (empty-array INSERT and impossible-filter UPDATE/DELETE affect
+          <strong>zero</strong> rows; one temporary object is uploaded to each
+          storage bucket, then deleted).
         </label>
       </div>
       <div class="opt">
@@ -126,6 +127,12 @@
         </label>
       </div>
     </fieldset>
+
+    <div class="opt">
+      <input type="checkbox" id="authorized" required>
+      <label for="authorized" style="margin:0"><strong>I am authorized to assess
+        this project.</strong></label>
+    </div>
 
     <div class="actions">
       <button id="run" type="submit">Run assessment</button>
@@ -609,6 +616,7 @@ function render() {
 function buildRawJson() {
   return JSON.stringify({
     generated: new Date().toISOString(), supabase_url: A.baseUrl,
+    authorization: A.authorization,
     overall_risk: A.risk, credential: A.jwt, discovery: A.discovery,
     tables: A.tables, views: A.views, rpcs: A.rpcs, buckets: A.buckets,
     resources: A.resources, findings: A.findings, probes: A.probes,
@@ -619,6 +627,7 @@ function buildMarkdown() {
   const L = [];
   L.push(`# Supabase Credential Impact Assessment\n`);
   L.push(`- Target: \`${A.baseUrl}\``);
+  L.push(`- Authorization: confirmed for ${A.authorization.target} by ${A.authorization.method}, ${A.authorization.confirmed_at}`);
   L.push(`- Overall risk: **${A.risk.toUpperCase()}**\n`);
   L.push(`## Credential\n- kind: ${A.jwt.kind}\n- role: ${A.jwt.role}\n- ref: ${A.jwt.ref}\n`);
   L.push(`## Findings`);
@@ -649,6 +658,7 @@ function cliCommand() {
   let cmd = `supabase-assess --url ${$("url").value || "https://YOURREF.supabase.co"}`;
   if ($("writeProbes").checked) cmd += " --write-probes";
   if ($("active").checked) cmd += " --active";
+  if ($("authorized").checked) cmd += " --i-am-authorized";
   cmd += "   # you will be prompted for the key securely";
   return cmd;
 }
@@ -663,7 +673,10 @@ async function runAll(e) {
   const active = $("active").checked;
   if (active && !confirm("--active may create a REAL user via signup. Continue?")) return;
 
-  A = { baseUrl: url, key, probes: [], resources: [], buckets: [],
+  // Reached only once the form's required "authorized" box is ticked.
+  const authorization = { target: new URL(url).hostname, method: "checkbox",
+    confirmed_at: new Date().toISOString() };
+  A = { baseUrl: url, key, authorization, probes: [], resources: [], buckets: [],
         tables: [], views: [], rpcs: [], schemas: [], findings: [] };
   $("run").disabled = true;
   try {
@@ -692,6 +705,8 @@ async function runAll(e) {
 
 // ---- Wire up UI -----------------------------------------------------------
 $("form").addEventListener("submit", runAll);
+// The confirmation is for one project, so changing the target withdraws it.
+$("url").addEventListener("input", () => { $("authorized").checked = false; });
 $("cli").addEventListener("click", () => {
   $("cliBox").classList.remove("hidden");
   $("cliCmd").textContent = cliCommand();

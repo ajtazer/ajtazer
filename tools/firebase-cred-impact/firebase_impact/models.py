@@ -170,6 +170,8 @@ class Evidence(BaseModel):
     response_headers: dict[str, str] = Field(default_factory=dict)
     response_excerpt: Optional[str] = None
     note: Optional[str] = None
+    curl: Optional[str] = None  # the same request, with $FIREBASE_API_KEY for the key
+    proves: Optional[str] = None  # the report finding this request demonstrates
     timestamp: str = Field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
@@ -195,6 +197,7 @@ class AssessmentResult(BaseModel):
     finished_at: Optional[str] = None
     active_mode: bool = False
     storage_write_mode: bool = False
+    authorization: Optional[dict[str, str]] = None  # target, method, confirmed_at
 
     config: dict[str, Any] = Field(default_factory=dict)  # sanitized config
     phases: dict[str, PhaseResult] = Field(default_factory=dict)

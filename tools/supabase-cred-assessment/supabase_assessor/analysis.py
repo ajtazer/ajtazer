@@ -49,12 +49,53 @@ def synthesize_service_rows(
             assessment.resources.append(row)
 
 
+def _repro(assessment: Assessment, method: str, *paths: str) -> list[dict[str, str]]:
+    """Return the recorded requests to ``paths``, as commands with their outcome."""
+    probes = {
+        p.url: p
+        for p in assessment.probes
+        if p.method == method and p.curl and p.status_code
+    }
+    urls = [f"{assessment.supabase_url}/{path}" for path in paths]
+    return [
+        {"curl": str(probes[url].curl), "observed": str(probes[url].detail)}
+        for url in urls
+        if url in probes
+    ]
+
+
 def build_findings(assessment: Assessment) -> None:
     """Populate ``assessment.findings`` and set ``assessment.overall_risk``."""
     findings: list[Finding] = []
 
     # --- Credential class ---
-    if assessment.jwt.key_kind in {"service_role", "secret"}:
+    # The role only matters while the project accepts the key. Anything a
+    # dead-looking key can still reach is reported by its own finding below.
+    expired = bool(assessment.jwt.is_expired)
+    codes = [p.status_code for p in assessment.probes if p.status_code]
+    accepted = any(200 <= code < 300 for code in codes)
+    if not accepted and (expired or 401 in codes):
+        findings.append(
+            Finding(
+                title=(
+                    "Leaked key is expired"
+                    if expired
+                    else "Leaked key is refused by the project"
+                ),
+                severity=Severity.INFO,
+                description=(
+                    "The key's exp claim is in the past and no request made with it "
+                    "succeeded."
+                    if expired
+                    else "The project answered HTTP 401 and no request made with the "
+                    "key succeeded, so it has most likely been revoked or rotated."
+                ),
+                affected=[assessment.supabase_url],
+                recommendation="No live access; still rotate as hygiene.",
+                repro=_repro(assessment, "GET", "rest/v1/"),
+            )
+        )
+    elif assessment.jwt.key_kind in {"service_role", "secret"}:
         findings.append(
             Finding(
                 title="Leaked credential is a privileged service key",
@@ -70,6 +111,7 @@ def build_findings(assessment: Assessment) -> None:
                     "invalidate the old one. Audit access logs for use of the "
                     "leaked key."
                 ),
+                repro=_repro(assessment, "GET", "rest/v1/"),
             )
         )
     elif assessment.jwt.key_kind in {"anon", "publishable"}:
@@ -87,25 +129,20 @@ def build_findings(assessment: Assessment) -> None:
                     "Confirm RLS is enabled and correct on every exposed table. "
                     "Rotate the key if the exposure is unexpected."
                 ),
-            )
-        )
-
-    if assessment.jwt.is_expired:
-        findings.append(
-            Finding(
-                title="Leaked key is expired",
-                severity=Severity.INFO,
-                description="The key's exp claim is in the past.",
-                affected=[assessment.supabase_url],
-                recommendation="No live access; still rotate as hygiene.",
+                repro=_repro(assessment, "GET", "rest/v1/"),
             )
         )
 
     # --- Readable data surface ---
+    # A 2xx SELECT only proves exposure if it actually returned a row. An empty
+    # body (200 []) is the secure RLS default — reachable, but nothing exposed —
+    # so it is reported separately as INFO below, never as "publicly readable".
     readable = [
         r
         for r in assessment.resources
-        if r.kind in {"table", "view"} and r.select is AccessResult.SUCCESS
+        if r.kind in {"table", "view"}
+        and r.select is AccessResult.SUCCESS
+        and r.select_row_present
     ]
     if readable:
         sev = (
@@ -118,13 +155,48 @@ def build_findings(assessment: Assessment) -> None:
                 title=f"{len(readable)} relation(s) readable with this credential",
                 severity=sev,
                 description=(
-                    "SELECT succeeded on the listed relations. For an anon key "
-                    "this means the data is publicly readable."
+                    "SELECT returned at least one row on the listed relations. "
+                    "For an anon key this means the data is publicly readable."
                 ),
                 affected=[r.name for r in readable],
                 recommendation=(
                     "Review Row Level Security policies on each relation; "
                     "restrict or rotate as appropriate."
+                ),
+                repro=_repro(
+                    assessment, "GET", *(f"rest/v1/{r.name}" for r in readable)
+                ),
+            )
+        )
+
+    reachable_empty = [
+        r
+        for r in assessment.resources
+        if r.kind in {"table", "view"}
+        and r.select is AccessResult.SUCCESS
+        and not r.select_row_present
+    ]
+    if reachable_empty:
+        findings.append(
+            Finding(
+                title=(
+                    f"{len(reachable_empty)} relation(s) reachable but returned "
+                    "no rows"
+                ),
+                severity=Severity.INFO,
+                description=(
+                    "SELECT was accepted but returned zero rows — the "
+                    "expected result when Row Level Security is enabled with no "
+                    "anon policy, or when the relation is simply empty. No data "
+                    "was exposed through this credential."
+                ),
+                affected=[r.name for r in reachable_empty],
+                recommendation=(
+                    "Confirm an RLS policy (not mere emptiness) withheld the "
+                    "rows, and keep RLS enabled on every exposed relation."
+                ),
+                repro=_repro(
+                    assessment, "GET", *(f"rest/v1/{r.name}" for r in reachable_empty)
                 ),
             )
         )
@@ -161,6 +233,7 @@ def build_findings(assessment: Assessment) -> None:
                 description="Public buckets serve their objects without auth.",
                 affected=[b.get("id") or b.get("name", "") for b in public_buckets],
                 recommendation=("Confirm no sensitive objects live in public buckets."),
+                repro=_repro(assessment, "GET", "storage/v1/bucket"),
             )
         )
     writable_buckets = [
@@ -177,6 +250,12 @@ def build_findings(assessment: Assessment) -> None:
                 description="Optional write/delete probes succeeded on storage.",
                 affected=[r.name for r in writable_buckets],
                 recommendation="Restrict storage policies and rotate the key.",
+                repro=[
+                    {"curl": str(p.curl), "observed": str(p.detail)}
+                    for p in assessment.probes
+                    if p.label.startswith("[OPTIONAL] Upload")
+                    and p.result is AccessResult.SUCCESS
+                ],
             )
         )
 
@@ -195,6 +274,7 @@ def build_findings(assessment: Assessment) -> None:
                 ),
                 affected=["auth/v1/admin/users"],
                 recommendation="Rotate the key now and review auth audit logs.",
+                repro=_repro(assessment, "GET", "auth/v1/admin/users"),
             )
         )
 

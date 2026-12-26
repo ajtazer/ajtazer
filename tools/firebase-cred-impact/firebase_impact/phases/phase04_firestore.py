@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import secrets
 
+from ..classify import READABLE_404, classify
 from ..context import PhaseContext
 from ..logging_setup import get_logger
 from ..models import AccessState, PhaseResult
@@ -73,14 +74,19 @@ async def run(ctx: PhaseContext) -> PhaseResult:
     result.findings["enabled"] = True
     result.states["enabled"] = AccessState.ACCESSIBLE
 
-    read_state = _classify(single.status_code)
+    # The probe doc is near-certainly absent and Firestore's existence is already
+    # established above, so a 404 here means the database was reachable and the
+    # rules did not deny the read (public read) — map it to ACCESSIBLE. A genuine
+    # denial surfaces as a 403.
+    read_state = classify(single.status_code, missing_is_accessible=True)
     result.states["read"] = read_state
     result.findings["unauthenticated_read"] = read_state.value
     result.findings["single_document_probe"] = read_state.value
-    if read_state is AccessState.NOT_FOUND:
+    if read_state is AccessState.ACCESSIBLE:
+        single.proves("Firestore: unauthenticated read", READABLE_404)
         result.notes.append(
-            "Unauthenticated document read reached Firestore (probe doc absent); "
-            "rules did not deny the read."
+            "Unauthenticated document read reached Firestore and was permitted "
+            "(probe doc absent, but the rules did not deny the read — public read)."
         )
     else:
         result.notes.append(f"Unauthenticated document read => {read_state.value}.")
@@ -119,8 +125,12 @@ async def _probe_write(ctx: PhaseContext, docs_base: str) -> AccessState:
         phase=PHASE_NAME,
         description="ACTIVE Firestore write probe (disposable document)",
     )
-    state = _classify(resp.status_code)
+    state = classify(resp.status_code)
     if resp.ok:
+        resp.proves(
+            "Firestore: unauthenticated write",
+            "The document was created, then deleted. Re-running this creates it again.",
+        )
         # Best-effort cleanup so we do not leave probe artifacts behind.
         await ctx.client.request(
             "DELETE",
@@ -151,18 +161,3 @@ def _database_absent(resp) -> bool:
     return "database" in message and (
         "does not exist" in message or "has not been" in message
     )
-
-
-def _classify(status: int | None) -> AccessState:
-    """Map an HTTP status to a Firestore access verdict."""
-    if status is None:
-        return AccessState.ERROR
-    if status == 200:
-        return AccessState.ACCESSIBLE
-    if status in (401,):
-        return AccessState.AUTH_REQUIRED
-    if status in (403,):
-        return AccessState.DENIED
-    if status == 404:
-        return AccessState.NOT_FOUND
-    return AccessState.UNKNOWN

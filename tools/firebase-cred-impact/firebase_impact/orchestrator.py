@@ -53,6 +53,7 @@ async def run_assessment(
     function_names: list[str] | None = None,
     regions: list[str] | None = None,
     console: Console | None = None,
+    authorization: dict[str, str] | None = None,
 ) -> AssessmentResult:
     """Run the full 10-phase assessment and write report artifacts.
 
@@ -64,6 +65,7 @@ async def run_assessment(
         function_names: Explicit HTTPS function names to assess (never brute-forced).
         regions: Cloud Functions regions to construct endpoints for.
         console: Optional shared rich console.
+        authorization: The operator's confirmation, recorded in the report.
 
     Returns:
         The fully-populated :class:`AssessmentResult`.
@@ -73,6 +75,7 @@ async def run_assessment(
         tool_version=__version__,
         active_mode=active,
         storage_write_mode=storage_write,
+        authorization=authorization,
         config=config.sanitized(),
     )
 

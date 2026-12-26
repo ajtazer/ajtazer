@@ -74,9 +74,9 @@
            font-size: .7rem; }
   .cell { text-align: center; font-weight: 700; }
   .c-success { color: #66bb6a; } .c-denied, .c-unauthorized { color: #ef5350; }
-  .c-not_found { color: #8a94a6; } .c-error { color: #ffb74d; }
-  .c-skipped, .c-not_tested { color: #55606f; }
-  .finding { background: #141824; border-left: 4px solid #444;
+  .c-not_found { color: #8a94a6; } .c-error, .c-inconclusive, .c-unknown { color: #ffb74d; }
+  .c-skipped, .c-not_tested { color: #7d8899; }
+  .finding { background: #141824; border: 1px solid #2a3140;
              border-radius: 6px; padding: .6rem 1rem; margin: .7rem 0; }
   .muted { color: #8a94a6; font-size: .82rem; }
   #log { max-height: 200px; overflow-y: auto; }
@@ -114,8 +114,9 @@
         <input type="checkbox" id="writeProbes">
         <label for="writeProbes" style="margin:0">
           <span class="warn">--write-probes</span>: non-destructive write
-          validation (empty-array INSERT, impossible-filter UPDATE/DELETE — all
-          affect <strong>zero</strong> rows).
+          validation (empty-array INSERT and impossible-filter UPDATE/DELETE affect
+          <strong>zero</strong> rows; one temporary object is uploaded to each
+          storage bucket, then deleted).
         </label>
       </div>
       <div class="opt">
@@ -126,6 +127,12 @@
         </label>
       </div>
     </fieldset>
+
+    <div class="opt">
+      <input type="checkbox" id="authorized" required>
+      <label for="authorized" style="margin:0"><strong>I am authorized to assess
+        this project.</strong></label>
+    </div>
 
     <div class="actions">
       <button id="run" type="submit">Run assessment</button>
@@ -190,6 +197,7 @@ const R = {
   SUCCESS: "success", DENIED: "denied", NOT_FOUND: "not_found",
   UNAUTHORIZED: "unauthorized", ERROR: "error", SKIPPED: "skipped",
   NOT_TESTED: "not_tested", BLOCKED: "blocked",
+  INCONCLUSIVE: "inconclusive", UNKNOWN: "unknown",
 };
 
 // A single global assessment object built up across phases.
@@ -209,6 +217,7 @@ function classify(status) {
   if (status === 403) return [R.DENIED, "HTTP 403 permission denied"];
   if (status === 404) return [R.NOT_FOUND, "HTTP 404 not found"];
   if (status === 406) return [R.SUCCESS, "HTTP 406 resource present"];
+  if (status === 429) return [R.UNKNOWN, "HTTP 429 rate-limited (indeterminate)"];
   if (status >= 400 && status < 500) return [R.DENIED, `HTTP ${status} blocked`];
   return [R.ERROR, `HTTP ${status} server error`];
 }
@@ -243,6 +252,13 @@ async function probe(phase, label, method, path, opts = {}) {
     return { resp: null, json: null, rec };
   }
 }
+
+// Downgrade a 2xx that cannot prove the capability (mirrors phase4/phase5).
+function inconclusive(rec, why) {
+  if (rec.result === R.SUCCESS) { rec.result = R.INCONCLUSIVE; rec.detail += ` — ${why}`; }
+  return rec.result;
+}
+const NOOP = "0-row no-op, write not demonstrated";
 
 // ---- Phase 1: JWT decode (pure client-side, mirrors phase1_jwt.py) --------
 function b64urlDecode(seg) {
@@ -353,14 +369,16 @@ async function enumerateDatabase(writeProbes) {
     const { rec, json: body } = await probe("database", `SELECT one row from ${rel}`,
       "GET", `rest/v1/${rel}?limit=1&select=*`);
     perms.select = rec.result;
-    if (rec.result === R.SUCCESS && Array.isArray(body) && body[0])
+    // Only a non-empty list is exposed data: [] is the secure RLS default.
+    perms.select_row_present = rec.result === R.SUCCESS && Array.isArray(body) && body.length > 0;
+    if (perms.select_row_present)
       rec.sample = { columns: Object.keys(body[0]).sort(), row_present: true };
     if (writeProbes && isTable) {
       // INSERT: empty array -> zero rows.
       const ins = await probe("database", `INSERT probe on ${rel} (empty array)`,
         "POST", `rest/v1/${rel}`,
         { headers: { "Content-Type": "application/json", Prefer: "return=minimal" }, body: "[]" });
-      perms.insert = ins.rec.result;
+      perms.insert = inconclusive(ins.rec, NOOP);
       const col = (columns[rel] || [])[0];
       if (col) {
         const imp = "assess-" + Math.abs(hashStr(rel + A.baseUrl)).toString(36);
@@ -369,12 +387,12 @@ async function enumerateDatabase(writeProbes) {
           "PATCH", `rest/v1/${rel}?${encodeURIComponent(col)}=eq.${imp}`,
           { headers: { "Content-Type": "application/json", Prefer: "return=minimal" },
             body: JSON.stringify({ [col]: imp }) });
-        perms.update = upd.rec.result;
+        perms.update = inconclusive(upd.rec, NOOP);
         // DELETE: impossible filter -> zero rows.
         const del = await probe("database", `DELETE probe on ${rel} (0-row filter)`,
           "DELETE", `rest/v1/${rel}?${encodeURIComponent(col)}=eq.${imp}`,
           { headers: { Prefer: "return=minimal" } });
-        perms.delete = del.rec.result;
+        perms.delete = inconclusive(del.rec, NOOP);
       } else { perms.update = R.SKIPPED; perms.delete = R.SKIPPED; }
     } else if (isTable) { perms.insert = perms.update = perms.delete = R.SKIPPED; }
     A.resources.push(perms);
@@ -386,7 +404,10 @@ async function enumerateDatabase(writeProbes) {
       const { rec } = await probe("database", `RPC reachability ${fn} (invalid-arg)`,
         "POST", `rest/v1/rpc/${fn}`,
         { headers: { "Content-Type": "application/json" }, body: '{"__assess_probe__":true}' });
-      perms.execute_rpc = (rec.status === 400 || rec.status === 404) ? R.SUCCESS : rec.result;
+      if (rec.status === 400 || rec.status === 404) {
+        rec.result = R.INCONCLUSIVE; rec.detail = `HTTP ${rec.status} function present (not executed)`;
+      }
+      perms.execute_rpc = rec.result;
     }
     A.resources.push(perms);
   }
@@ -405,12 +426,12 @@ async function enumerateStorage(writeProbes) {
     const perms = { name: id, kind: "bucket",
       storage_read: b.public ? R.SUCCESS : R.NOT_TESTED,
       storage_write: R.SKIPPED, storage_delete: R.SKIPPED };
-    const { rec } = await probe("storage", `List objects in ${id} (limit 1)`,
+    const { rec, json: objects } = await probe("storage", `List objects in ${id} (limit 1)`,
       "POST", `storage/v1/object/list/${id}`,
       { headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ prefix: "", limit: 1, offset: 0 }) });
-    if (rec.result === R.SUCCESS) perms.storage_read = R.SUCCESS;
-    else if (perms.storage_read !== R.SUCCESS) perms.storage_read = rec.result;
+    if (!Array.isArray(objects) || !objects.length) inconclusive(rec, "no objects listed, read not demonstrated");
+    if (perms.storage_read !== R.SUCCESS) perms.storage_read = rec.result;
     if (writeProbes) {
       const obj = `_assessment_probe/${Date.now()}-${Math.abs(hashStr(id)).toString(36)}.txt`;
       const up = await probe("storage", `[OPTIONAL] Upload temp object to ${id}`,
@@ -461,17 +482,28 @@ const SEV_ORDER = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
 function buildFindings() {
   const f = [];
   const kind = A.jwt.kind;
-  if (kind === "service_role" || kind === "secret")
+  // The role only matters while the project accepts the key (mirrors analysis.py).
+  const codes = A.probes.map((p) => p.status).filter(Boolean);
+  const accepted = codes.some((c) => c >= 200 && c < 300);
+  if (!accepted && (A.jwt.isExpired || codes.includes(401)))
+    f.push({ t: A.jwt.isExpired ? "Leaked key is expired" : "Leaked key is refused by the project", s: "info",
+      d: "No request made with the key succeeded. Still rotate it as hygiene.", a: [A.baseUrl] });
+  else if (kind === "service_role" || kind === "secret")
     f.push({ t: "Leaked credential is a privileged service key", s: "critical",
       d: "Bypasses Row Level Security — full read/write DB, storage and auth admin access.",
       a: [A.baseUrl] });
   else if (kind === "anon" || kind === "publishable")
     f.push({ t: "Leaked credential is an anon/publishable key", s: "medium",
       d: "Designed to be public; safety depends entirely on Row Level Security.", a: [A.baseUrl] });
-  if (A.jwt.isExpired) f.push({ t: "Leaked key is expired", s: "info", d: "exp is in the past.", a: [] });
-  const readable = A.resources.filter((r) => (r.kind === "table" || r.kind === "view") && r.select === R.SUCCESS);
-  if (readable.length) f.push({ t: `${readable.length} relation(s) readable`, s: kind === "service_role" ? "critical" : "high",
-    d: "SELECT succeeded on these relations.", a: readable.map((r) => r.name) });
+  const selected = A.resources.filter((r) => (r.kind === "table" || r.kind === "view") && r.select === R.SUCCESS);
+  const readable = selected.filter((r) => r.select_row_present);
+  if (readable.length) f.push({ t: `${readable.length} relation(s) readable`,
+    s: kind === "service_role" || kind === "secret" ? "critical" : "high",
+    d: "SELECT returned at least one row on these relations.", a: readable.map((r) => r.name) });
+  const empty = selected.filter((r) => !r.select_row_present);
+  if (empty.length) f.push({ t: `${empty.length} relation(s) reachable but returned no rows`, s: "info",
+    d: "Expected when Row Level Security has no anon policy, or when the relation is empty. No data was exposed.",
+    a: empty.map((r) => r.name) });
   const writable = A.resources.filter((r) => r.kind === "table" &&
     [r.insert, r.update, r.delete].includes(R.SUCCESS));
   if (writable.length) f.push({ t: `${writable.length} relation(s) accept writes`, s: "critical",
@@ -479,6 +511,10 @@ function buildFindings() {
   const pub = A.buckets.filter((b) => b.public);
   if (pub.length) f.push({ t: `${pub.length} public storage bucket(s)`, s: "medium",
     d: "Public buckets serve objects without auth.", a: pub.map((b) => b.id || b.name) });
+  const writableBuckets = A.resources.filter((r) => r.kind === "bucket" &&
+    [r.storage_write, r.storage_delete].includes(R.SUCCESS));
+  if (writableBuckets.length) f.push({ t: `${writableBuckets.length} storage bucket(s) accept writes/deletes`, s: "high",
+    d: "Optional write/delete probes succeeded on storage.", a: writableBuckets.map((r) => r.name) });
   const admin = A.resources.find((r) => r.name === "auth.admin.users");
   if (admin && admin.select === R.SUCCESS) f.push({ t: "Auth admin user listing accessible", s: "critical",
     d: "Credential can enumerate users via the admin API.", a: ["auth/v1/admin/users"] });
@@ -490,8 +526,8 @@ function buildFindings() {
 
 // ---- Rendering ------------------------------------------------------------
 const SYM = { success: "✔", denied: "✖", unauthorized: "401", not_found: "404",
-  error: "!", skipped: "–", not_tested: "·", blocked: "⨯" };
-const RISK_COLOR = { critical: "#b00020", high: "#d84315", medium: "#f9a825",
+  error: "!", skipped: "–", not_tested: "·", blocked: "⨯", inconclusive: "~", unknown: "?" };
+const RISK_COLOR = { critical: "#b00020", high: "#c93f12", medium: "#9a6700",
   low: "#2e7d32", info: "#546e7a" };
 
 function render() {
@@ -550,7 +586,7 @@ function render() {
         return `<td class="cell c-${v}">${SYM[v] || "?"}</td>`; }).join("") +
       `</tr>`).join("") + `</tbody></table>
     <p class="muted">✔ allowed · ✖ denied · 401 unauthorized · 404 not found ·
-       ! error · ⨯ browser/CORS blocked · – skipped · · not tested</p>`;
+       ~ inconclusive · ? unknown · ! error · ⨯ browser/CORS blocked · – skipped · · not tested</p>`;
 
   // Findings
   $("findingsOut").innerHTML = A.findings.map((f) => `<div class="finding">
@@ -585,6 +621,7 @@ function render() {
 function buildRawJson() {
   return JSON.stringify({
     generated: new Date().toISOString(), supabase_url: A.baseUrl,
+    authorization: A.authorization,
     overall_risk: A.risk, credential: A.jwt, discovery: A.discovery,
     tables: A.tables, views: A.views, rpcs: A.rpcs, buckets: A.buckets,
     resources: A.resources, findings: A.findings, probes: A.probes,
@@ -595,6 +632,7 @@ function buildMarkdown() {
   const L = [];
   L.push(`# Supabase Credential Impact Assessment\n`);
   L.push(`- Target: \`${A.baseUrl}\``);
+  L.push(`- Authorization: confirmed for ${A.authorization.target} by ${A.authorization.method}, ${A.authorization.confirmed_at}`);
   L.push(`- Overall risk: **${A.risk.toUpperCase()}**\n`);
   L.push(`## Credential\n- kind: ${A.jwt.kind}\n- role: ${A.jwt.role}\n- ref: ${A.jwt.ref}\n`);
   L.push(`## Findings`);
@@ -625,6 +663,7 @@ function cliCommand() {
   let cmd = `supabase-assess --url ${$("url").value || "https://YOURREF.supabase.co"}`;
   if ($("writeProbes").checked) cmd += " --write-probes";
   if ($("active").checked) cmd += " --active";
+  if ($("authorized").checked) cmd += " --i-am-authorized";
   cmd += "   # you will be prompted for the key securely";
   return cmd;
 }
@@ -639,7 +678,10 @@ async function runAll(e) {
   const active = $("active").checked;
   if (active && !confirm("--active may create a REAL user via signup. Continue?")) return;
 
-  A = { baseUrl: url, key, probes: [], resources: [], buckets: [],
+  // Reached only once the form's required "authorized" box is ticked.
+  const authorization = { target: new URL(url).hostname, method: "checkbox",
+    confirmed_at: new Date().toISOString() };
+  A = { baseUrl: url, key, authorization, probes: [], resources: [], buckets: [],
         tables: [], views: [], rpcs: [], schemas: [], findings: [] };
   $("run").disabled = true;
   try {
@@ -668,6 +710,8 @@ async function runAll(e) {
 
 // ---- Wire up UI -----------------------------------------------------------
 $("form").addEventListener("submit", runAll);
+// The confirmation is for one project, so changing the target withdraws it.
+$("url").addEventListener("input", () => { $("authorized").checked = false; });
 $("cli").addEventListener("click", () => {
   $("cliBox").classList.remove("hidden");
   $("cliCmd").textContent = cliCommand();

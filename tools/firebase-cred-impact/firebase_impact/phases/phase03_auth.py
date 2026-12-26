@@ -9,13 +9,15 @@ Safely characterizes the project's Identity Toolkit (Firebase Auth) surface:
 
 By default this phase performs **no** mutating action. Actual account creation
 (anonymous sign-in / email sign-up) is only attempted when the operator passes
-``--active``; even then it uses a clearly-marked, disposable probe identity and
-records the resulting local id so the product team can delete it.
+``--active``; even then it uses a clearly-marked, disposable probe identity that is
+deleted straight away. If that cleanup fails, the local id is reported.
 """
 
 from __future__ import annotations
 
+from ..classify import error_code
 from ..context import PhaseContext
+from ..httpclient import HttpResult
 from ..logging_setup import get_logger
 from ..models import AccessState, PhaseResult
 
@@ -25,9 +27,18 @@ PHASE_NAME = "phase03_auth"
 PHASE_TITLE = "Authentication Assessment"
 
 _ITK = "https://identitytoolkit.googleapis.com/v1"
-# A syntactically-valid but almost-certainly-nonexistent probe address. It is
-# only ever used with createAuthUri (a read-only lookup) unless --active is set.
+# A syntactically-valid but almost-certainly-nonexistent probe address. No
+# request that carries it can create an account.
 _PROBE_EMAIL = "impact-probe-donotuse@example.com"
+
+# signUp errors that mean the provider refuses the operation...
+_SIGNUP_OFF = {
+    "OPERATION_NOT_ALLOWED",
+    "ADMIN_ONLY_OPERATION",
+    "PASSWORD_LOGIN_DISABLED",
+}
+# ...and those only reached once it has accepted it and is checking the payload.
+_SIGNUP_ON = {"WEAK_PASSWORD", "PASSWORD_DOES_NOT_MEET_REQUIREMENTS", "EMAIL_EXISTS"}
 
 
 async def run(ctx: PhaseContext) -> PhaseResult:
@@ -47,6 +58,14 @@ async def run(ctx: PhaseContext) -> PhaseResult:
         description="Identity Toolkit createAuthUri — endpoint responsiveness / provider discovery",
     )
     payload = auth_uri.json() or {}
+    if error_code(payload) == "API_KEY_INVALID":
+        result.states["identity_toolkit"] = AccessState.DENIED
+        result.notes.append(
+            "Identity Toolkit rejected the API key, so the sign-in surface cannot be "
+            "reached with it."
+        )
+        return result
+
     itk_responsive = auth_uri.status_code in (200, 400)
     result.states["identity_toolkit"] = (
         AccessState.ACCESSIBLE if itk_responsive else AccessState.UNKNOWN
@@ -56,9 +75,6 @@ async def run(ctx: PhaseContext) -> PhaseResult:
     result.findings["discoverable_providers"] = providers
 
     # -- Email / password sign-up enabled? -------------------------------- #
-    # Behavior-based inference: an ADMIN_ONLY_OPERATION / OPERATION_NOT_ALLOWED
-    # error on a *dry* signUp call means public sign-up is disabled, while a
-    # validation error about the payload means the endpoint would accept it.
     signup_state, signup_note = await _check_email_signup(ctx)
     result.findings["email_password_signup"] = signup_state
     result.notes.append(signup_note)
@@ -84,36 +100,40 @@ async def run(ctx: PhaseContext) -> PhaseResult:
 
 
 async def _check_email_signup(ctx: PhaseContext) -> tuple[str, str]:
-    """Determine whether email/password sign-up appears enabled.
+    """Determine whether email/password sign-up is enabled.
 
-    Read-only by default: we send an intentionally-incomplete signUp request and
-    read the *error code* to infer configuration. Only when ``--active`` is set do
-    we complete a real sign-up (and record the disposable account for cleanup).
+    Read-only by default: we send a sign-up that cannot succeed and see which check
+    rejects it. Only when ``--active`` is set do we complete a real sign-up, and
+    then delete the disposable account.
     """
     key = ctx.config.api_key
 
     if not ctx.active:
-        # Dry probe: omit password so the server rejects on validation, never
-        # actually creating an account. The error code still tells us whether
-        # the operation is *allowed*.
+        # Dry probe: one character is below the minimum password length the server
+        # enforces, so no account can result. A disabled provider answers
+        # OPERATION_NOT_ALLOWED before looking at the password; an enabled one gets
+        # as far as WEAK_PASSWORD. Never send an empty body here: that is an
+        # anonymous sign-in, and it creates a user.
         resp = await ctx.client.post(
             f"{_ITK}/accounts:signUp",
             params={"key": key},
-            json={"returnSecureToken": True},  # no email/password -> validation error
+            json={"email": _PROBE_EMAIL, "password": "x", "returnSecureToken": True},
             phase=PHASE_NAME,
             description="Email/password sign-up configuration probe (dry, no account created)",
         )
-        code = _error_code(resp.json())
-        if code in {
-            "OPERATION_NOT_ALLOWED",
-            "ADMIN_ONLY_OPERATION",
-            "PASSWORD_LOGIN_DISABLED",
-        }:
+        code = error_code(resp.json())
+        if code in _SIGNUP_OFF:
             return (
                 "disabled",
                 "Email/password sign-up appears DISABLED (operation not allowed).",
             )
-        if code in {"MISSING_EMAIL", "MISSING_PASSWORD", "INVALID_EMAIL", None}:
+        if code in _SIGNUP_ON:
+            resp.proves(
+                "Authentication: open email/password sign-up",
+                f"{code} means the provider accepted the sign-up and only then refused "
+                "the one-character password, so no account is created. A disabled "
+                "provider returns OPERATION_NOT_ALLOWED.",
+            )
             return (
                 "likely-enabled",
                 "Email/password sign-up appears ENABLED (endpoint accepted the operation; "
@@ -134,15 +154,20 @@ async def _check_email_signup(ctx: PhaseContext) -> tuple[str, str]:
         description="ACTIVE email/password sign-up (disposable account created)",
     )
     if resp.ok:
-        data = resp.json() or {}
-        local_id = data.get("localId")
+        resp.proves(
+            "Authentication: open email/password sign-up",
+            "An account was created. Re-running this creates it again.",
+        )
         return (
             "ENABLED-CONFIRMED",
-            f"Email/password sign-up is ENABLED — created disposable account "
-            f"{email} (localId={local_id}). DELETE this account during remediation.",
+            f"Email/password sign-up is ENABLED — created disposable account {email}. "
+            + await _delete_account(ctx, resp),
         )
-    code = _error_code(resp.json())
-    return "disabled", f"Email/password sign-up rejected in active mode (code={code})."
+    code = error_code(resp.json())
+    return (
+        "disabled" if code in _SIGNUP_OFF else "unknown",
+        f"Email/password sign-up rejected in active mode (code={code}).",
+    )
 
 
 async def _check_anonymous(ctx: PhaseContext) -> tuple[str, str]:
@@ -166,16 +191,37 @@ async def _check_anonymous(ctx: PhaseContext) -> tuple[str, str]:
         description="ACTIVE anonymous sign-in probe",
     )
     if resp.ok:
-        data = resp.json() or {}
+        resp.proves(
+            "Authentication: open anonymous sign-in",
+            "An anonymous account was created. Re-running this creates another one.",
+        )
         return (
             "ENABLED-CONFIRMED",
-            f"Anonymous authentication is ENABLED (localId={data.get('localId')}). "
-            "Delete this anonymous user during remediation.",
+            "Anonymous authentication is ENABLED — signed in as a new anonymous user. "
+            + await _delete_account(ctx, resp),
         )
-    code = _error_code(resp.json())
-    if code in {"ADMIN_ONLY_OPERATION", "OPERATION_NOT_ALLOWED"}:
+    code = error_code(resp.json())
+    if code in _SIGNUP_OFF:
         return "disabled", "Anonymous authentication appears DISABLED."
     return "unknown", f"Anonymous auth inconclusive (code={code})."
+
+
+async def _delete_account(ctx: PhaseContext, signup: HttpResult) -> str:
+    """Delete the account ``signup`` just created and say how that went."""
+    account = signup.json() or {}
+    deleted = await ctx.client.post(
+        f"{_ITK}/accounts:delete",
+        params={"key": ctx.config.api_key},
+        json={"idToken": account.get("idToken")},
+        phase=PHASE_NAME,
+        description="Cleanup: delete disposable auth account",
+    )
+    if deleted.ok:
+        return "The account was deleted again."
+    return (
+        f"CLEANUP FAILED: delete the account with localId={account.get('localId')} "
+        "during remediation."
+    )
 
 
 async def _check_oob(ctx: PhaseContext, oob_type: str) -> str:
@@ -193,17 +239,7 @@ async def _check_oob(ctx: PhaseContext, oob_type: str) -> str:
         description=f"OOB endpoint availability probe ({oob_type}, non-existent address)",
     )
     if resp.status_code in (200, 400):
-        code = _error_code(resp.json())
-        if code in {"OPERATION_NOT_ALLOWED"}:
+        if error_code(resp.json()) == "OPERATION_NOT_ALLOWED":
             return "endpoint-disabled"
         return "available"
     return f"unknown (status={resp.status_code})"
-
-
-def _error_code(payload) -> str | None:
-    if not isinstance(payload, dict):
-        return None
-    error = payload.get("error")
-    if isinstance(error, dict):
-        return error.get("message")
-    return None

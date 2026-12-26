@@ -33,6 +33,8 @@ _SYMBOLS: dict[AccessResult, str] = {
     AccessResult.UNAUTHORIZED: "[red]401[/red]",
     AccessResult.NOT_FOUND: "[dim]404[/dim]",
     AccessResult.ERROR: "[yellow]![/yellow]",
+    AccessResult.INCONCLUSIVE: "[yellow]~[/yellow]",
+    AccessResult.UNKNOWN: "[yellow]?[/yellow]",
     AccessResult.SKIPPED: "[dim]–[/dim]",
     AccessResult.NOT_TESTED: "[dim]·[/dim]",
 }
@@ -70,6 +72,7 @@ def render_matrix(console: Console, assessment: Assessment) -> None:
     console.print(
         "Legend: [green]✔[/green] allowed  [red]✖[/red] denied  "
         "[red]401[/red] unauthorized  [dim]404[/dim] not found  "
+        "[yellow]~[/yellow] inconclusive  [yellow]?[/yellow] unknown  "
         "[yellow]![/yellow] error  [dim]–[/dim] skipped  [dim]·[/dim] not tested"
     )
 

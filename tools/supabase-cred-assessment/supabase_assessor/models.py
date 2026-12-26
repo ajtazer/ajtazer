@@ -27,6 +27,10 @@ class AccessResult(str, Enum):
     PERMISSION_DENIED = "denied"  # Auth reached the resource but RLS/role blocked it.
     NOT_FOUND = "not_found"  # The resource/endpoint does not exist.
     UNAUTHORIZED = "unauthorized"  # The credential itself was rejected (401).
+    INCONCLUSIVE = "inconclusive"  # Reached and not denied, but the probe cannot
+    # prove the capability (a 0-row no-op write that 2xx-es on the bare GRANT, or
+    # an RPC confirmed present but deliberately not executed).
+    UNKNOWN = "unknown"  # Outcome indeterminate (e.g. still 429 after retries).
     ERROR = "error"  # A network/parse/unexpected error occurred.
     SKIPPED = "skipped"  # Probe intentionally not run (e.g. needs --active).
     NOT_TESTED = "not_tested"  # Placeholder for matrix cells never probed.
@@ -59,6 +63,7 @@ class ProbeRecord:
     status_code: int | None = None  # Raw HTTP status, if any.
     detail: str | None = None  # Short human-readable detail.
     error: str | None = None  # Error string if the probe failed.
+    curl: str | None = None  # The same request, with $SUPABASE_KEY for the key.
     # A small, bounded response sample. We never store full table dumps here.
     sample: Any | None = None
     timestamp: str = field(
@@ -112,6 +117,9 @@ class ResourcePermissions:
     name: str
     kind: str = "table"  # table / view / rpc / bucket / function / endpoint
     select: AccessResult = AccessResult.NOT_TESTED
+    # Whether the SELECT probe actually returned a row. A 2xx with an empty body
+    # is the secure RLS default (0 rows) and must NOT be read as "data exposed".
+    select_row_present: bool = False
     insert: AccessResult = AccessResult.NOT_TESTED
     update: AccessResult = AccessResult.NOT_TESTED
     delete: AccessResult = AccessResult.NOT_TESTED
@@ -132,6 +140,8 @@ class Finding:
     description: str
     affected: list[str] = field(default_factory=list)
     recommendation: str = ""
+    # The requests that demonstrate it: {"curl": ..., "observed": ...}.
+    repro: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -162,6 +172,8 @@ class Assessment:
     supabase_url: str = ""
     # Only a redacted fingerprint of the key is ever stored, never the raw key.
     key_fingerprint: str = ""
+    # The operator's statement of authorization: target, method, confirmed_at.
+    authorization: dict[str, str] | None = None
 
     jwt: JWTAnalysis = field(default_factory=JWTAnalysis)
     project: ProjectInfo = field(default_factory=ProjectInfo)

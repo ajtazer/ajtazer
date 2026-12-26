@@ -44,8 +44,12 @@ authentication:
 | Cloud Functions brute-force | 🚫 never | — |
 
 Mutating probes create a single, clearly-labeled, disposable resource and delete
-it immediately. The API key is masked in every artifact and response bodies are
-truncated so bulk data can never be captured.
+it immediately. The API key and any sign-in tokens are masked in every artifact,
+and response bodies are truncated so bulk data can never be captured.
+
+**Nothing is sent until you confirm you are authorized.** The CLI asks you to type
+the project id; in scripts, pass `--i-am-authorized` instead. The confirmation is
+recorded in every report.
 
 ---
 
@@ -83,6 +87,13 @@ firebase-impact assess -p your-project -k AIzaSy... \
   --function api --function webhook --region us-central1
 ```
 
+Run unattended (without the flag, a run with no terminal stops before sending
+anything):
+
+```bash
+firebase-impact assess -p your-project -k AIzaSy... --i-am-authorized
+```
+
 Enable mutating probes (only within an authorized engagement):
 
 ```bash
@@ -98,6 +109,10 @@ Summary, Risk Rating, Affected Services, Evidence, the Privilege Matrix,
 Recommended Mitigations, and non-sensitive **Attribution Identifiers** (project
 id, app id, auth domain, storage bucket, database URL, discovered function
 endpoints, console URL) to help locate the affected project.
+
+The **Reproduction** section gives the exact `curl` command behind each finding and
+the status it returned. The commands read the key from `$FIREBASE_API_KEY`, so a
+report can be shared without it.
 
 ---
 
@@ -120,8 +135,10 @@ while others (Firestore REST, cross-origin Cloud Functions) may be blocked. When
 a check can't run in the browser, the UI degrades gracefully and shows the
 **equivalent CLI command** to run instead.
 
-**Read-only by default.** With no options ticked the page never creates, modifies,
-or deletes anything. Two opt-in checkboxes mirror the CLI's mutating flags:
+**Read-only by default.** You have to tick **I am authorized to assess this
+project** before the page sends anything. With no other options ticked it never
+creates, modifies, or deletes anything. Two opt-in checkboxes mirror the CLI's
+mutating flags:
 
 - **Active** (`--active`) — creates then immediately deletes a disposable auth
   account (email + anonymous sign-up), a Realtime Database node, and a Firestore
@@ -143,7 +160,7 @@ anywhere except the target project's own public endpoints during the live checks
 ```bash
 cd tools/firebase-cred-impact
 python3.12 -m pip install -e ".[dev]"
-pytest                       # offline smoke tests (import + CLI --help)
+pytest                       # offline; the web UI tests need Node.js
 ruff check firebase_impact   # lint
 black --check firebase_impact  # formatting
 mypy firebase_impact         # type check (advisory)
@@ -208,12 +225,15 @@ The tool reasons from **observed HTTP behavior**, not assumptions:
   non-existent document (Firestore), a `?shallow=true` keys-only root read
   (RTDB), or a `maxResults=1` listing / single-object metadata GET (Storage).
   A `200` implies unauthenticated read; `403` implies rules deny it; `401`
-  implies auth is required; `404` distinguishes "reachable but empty".
+  implies auth is required. Rules are checked before existence, so once the
+  database or bucket is known to exist, a `404` for the probe document or object
+  also means the read was **allowed**.
 - **Write posture** is only tested with `--active`, by creating one clearly-named
   disposable resource and deleting it immediately.
 - **Auth configuration** is inferred from error codes on *dry* Identity Toolkit
-  calls (e.g. `OPERATION_NOT_ALLOWED` ⇒ sign-up disabled) so no accounts are
-  created unless `--active` is set.
+  calls. The sign-up probe sends a one-character password, which is always
+  rejected: `OPERATION_NOT_ALLOWED` ⇒ sign-up disabled, `WEAK_PASSWORD` ⇒ enabled.
+  No accounts are created unless `--active` is set.
 - **Security-rule posture** (Phase 8) is *derived* from the read/write verdicts
   above — the tool never attempts to bypass rules.
 - Results are condensed into a **privilege matrix** and mapped to an overall risk

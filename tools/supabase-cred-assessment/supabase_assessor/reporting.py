@@ -22,11 +22,16 @@ from .phase7_matrix import matrix_headers, matrix_rows
 # Colour used per severity in the HTML report and severity badges.
 _SEVERITY_COLOR: dict[Severity, str] = {
     Severity.CRITICAL: "#b00020",
-    Severity.HIGH: "#d84315",
-    Severity.MEDIUM: "#f9a825",
+    Severity.HIGH: "#c93f12",
+    Severity.MEDIUM: "#9a6700",
     Severity.LOW: "#2e7d32",
     Severity.INFO: "#546e7a",
 }
+
+
+# Reproduction commands shown per finding; the rest are in raw.json.
+_MAX_REPRO = 5
+_REPRO_SETUP = "export SUPABASE_KEY='<the leaked key>'"
 
 
 def write_reports(assessment: Assessment, out_dir: Path) -> dict[str, Path]:
@@ -69,6 +74,14 @@ def write_reports(assessment: Assessment, out_dir: Path) -> dict[str, Path]:
     return paths
 
 
+def _authorization(assessment: Assessment) -> str:
+    """Describe the recorded confirmation in one line."""
+    auth = assessment.authorization
+    if not auth:
+        return "not recorded"
+    return f"confirmed for {auth['target']} by {auth['method']}, {auth['confirmed_at']}"
+
+
 def _build_summary(assessment: Assessment) -> dict:
     """Assemble the compact machine-readable summary."""
     return {
@@ -77,6 +90,7 @@ def _build_summary(assessment: Assessment) -> dict:
         "finished_at": assessment.finished_at,
         "supabase_url": assessment.supabase_url,
         "key_fingerprint": assessment.key_fingerprint,
+        "authorization": assessment.authorization,
         "overall_risk": assessment.overall_risk.value,
         "credential": {
             "kind": assessment.jwt.key_kind,
@@ -112,6 +126,7 @@ def _render_markdown(assessment: Assessment, summary: dict) -> str:
     add(f"- **Generated:** {assessment.finished_at or assessment.started_at}")
     add(f"- **Target:** `{assessment.supabase_url}`")
     add(f"- **Key fingerprint:** `{assessment.key_fingerprint}`")
+    add(f"- **Authorization:** {_authorization(assessment)}")
     add(f"- **Overall risk:** **{assessment.overall_risk.value.upper()}**\n")
 
     # Executive Summary
@@ -155,6 +170,10 @@ def _render_markdown(assessment: Assessment, summary: dict) -> str:
 
     # Technical Findings
     add("\n## Technical Findings\n")
+    add(
+        "The commands under each finding are the exact requests behind it. The key is "
+        f"not included; set it first:\n\n```bash\n{_REPRO_SETUP}\n```\n"
+    )
     for i, f in enumerate(assessment.findings, 1):
         add(f"### {i}. {f.title}  \n**Severity:** {f.severity.value.upper()}\n")
         add(f"{f.description}\n")
@@ -164,6 +183,10 @@ def _render_markdown(assessment: Assessment, summary: dict) -> str:
                 add(f"- `{a}`")
             if len(f.affected) > 50:
                 add(f"- … and {len(f.affected) - 50} more")
+        for proof in f.repro[:_MAX_REPRO]:
+            add(f"\n```bash\n{proof['curl']}\n```\n\nObserved: {proof['observed']}")
+        if len(f.repro) > _MAX_REPRO:
+            add(f"\n… and {len(f.repro) - _MAX_REPRO} more in `raw.json`.")
         add(f"\n**Recommended mitigation:** {f.recommendation}\n")
 
     # Affected Resources / Privilege Matrix
@@ -223,6 +246,13 @@ def _render_html(assessment: Assessment, summary: dict) -> str:
     for f in assessment.findings:
         color = _SEVERITY_COLOR[f.severity]
         affected = "".join(f"<li><code>{esc(a)}</code></li>" for a in f.affected[:50])
+        repro = "".join(
+            f"<pre>{esc(proof['curl'])}</pre>"
+            f'<p class="muted">Observed: {esc(proof["observed"])}</p>'
+            for proof in f.repro[:_MAX_REPRO]
+        )
+        if len(f.repro) > _MAX_REPRO:
+            repro += f"<p>… and {len(f.repro) - _MAX_REPRO} more in raw.json.</p>"
         findings_html.append(
             f"""
             <div class="finding">
@@ -233,6 +263,7 @@ def _render_html(assessment: Assessment, summary: dict) -> str:
               <p>{esc(f.description)}</p>
               <details><summary>Affected ({len(f.affected)})</summary>
                 <ul>{affected}</ul></details>
+              {repro}
               <p class="mitig"><strong>Mitigation:</strong> {esc(f.recommendation)}</p>
             </div>
             """
@@ -288,6 +319,8 @@ def _render_html(assessment: Assessment, summary: dict) -> str:
   h1 {{ border-bottom:2px solid {risk_color}; padding-bottom:.4rem; }}
   code {{ background:#1c1f26; padding:.1rem .3rem; border-radius:4px;
          font-size:.85em; word-break:break-all; }}
+  pre {{ background:#1c1f26; padding:.6rem .8rem; border-radius:6px; font-size:.85rem;
+        white-space:pre-wrap; overflow-wrap:anywhere; }}
   .risk {{ display:inline-block; padding:.35rem .8rem; border-radius:6px;
           color:#fff; font-weight:700; background:{risk_color}; }}
   table {{ border-collapse:collapse; width:100%; margin:1rem 0;
@@ -297,21 +330,22 @@ def _render_html(assessment: Assessment, summary: dict) -> str:
   th {{ background:#1c1f26; }}
   .badge {{ color:#fff; padding:.1rem .5rem; border-radius:10px;
            font-size:.7rem; vertical-align:middle; }}
-  .finding {{ background:#161922; border-left:4px solid #444;
+  .finding {{ background:#161922; border:1px solid #2a2f3a;
              padding:.6rem 1rem; margin:.8rem 0; border-radius:6px; }}
   .mitig {{ color:#9fd; }}
   .cell {{ text-align:center; font-weight:700; }}
   .cell-success {{ color:#4caf50; }}
   .cell-denied,.cell-unauthorized {{ color:#e57373; }}
   .cell-not_found {{ color:#888; }}
-  .cell-error {{ color:#ffb74d; }}
-  .cell-skipped,.cell-not_tested {{ color:#555; }}
+  .cell-error,.cell-inconclusive,.cell-unknown {{ color:#ffb74d; }}
+  .cell-skipped,.cell-not_tested {{ color:#7d8899; }}
   .muted {{ color:#9aa; font-size:.85rem; }}
 </style></head><body>
 <h1>Supabase Credential Impact Assessment</h1>
 <p class="muted">Generated {esc(assessment.finished_at or assessment.started_at)}
  &middot; Target <code>{esc(assessment.supabase_url)}</code>
- &middot; Fingerprint <code>{esc(assessment.key_fingerprint)}</code></p>
+ &middot; Fingerprint <code>{esc(assessment.key_fingerprint)}</code>
+ &middot; Authorization {esc(_authorization(assessment))}</p>
 <p>Overall risk: <span class="risk">{esc(risk.value.upper())}</span></p>
 
 <h2>Executive Summary</h2>
@@ -328,6 +362,9 @@ bucket(s).</p>
 <table>{cred_rows}</table>
 
 <h2>Technical Findings</h2>
+<p>The commands under each finding are the exact requests behind it. The key is not
+included; set it first:</p>
+<pre>{esc(_REPRO_SETUP)}</pre>
 {''.join(findings_html)}
 
 <h2>Affected Resources — Privilege Matrix</h2>

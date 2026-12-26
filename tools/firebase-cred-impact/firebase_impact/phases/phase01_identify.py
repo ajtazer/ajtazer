@@ -8,6 +8,7 @@ different, non-key error) for a live one. This is a read-only lookup.
 
 from __future__ import annotations
 
+from ..classify import error_code
 from ..context import PhaseContext
 from ..logging_setup import get_logger
 from ..models import AccessState, PhaseResult
@@ -41,7 +42,7 @@ async def run(ctx: PhaseContext) -> PhaseResult:
     key_state = AccessState.UNKNOWN
     key_valid: bool | None = None
     payload = resp.json() or {}
-    error_status = _extract_error_status(payload)
+    error_status = error_code(payload)
 
     if error_status == "API_KEY_INVALID":
         key_valid = False
@@ -83,15 +84,6 @@ async def run(ctx: PhaseContext) -> PhaseResult:
 
     logger.info("API key valid=%s | region_hint=%s", key_valid, region)
     return result
-
-
-def _extract_error_status(payload: dict) -> str | None:
-    """Pull the Google API error ``status``/``message`` code from a payload."""
-    error = payload.get("error")
-    if isinstance(error, dict):
-        # e.g. {"error": {"message": "API_KEY_INVALID", "status": "INVALID_ARGUMENT"}}
-        return error.get("message") or error.get("status")
-    return None
 
 
 def _discover_region(cfg, payload: dict) -> str | None:

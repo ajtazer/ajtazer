@@ -198,12 +198,17 @@ async def _probe_select(
         probe.detail = detail
         if result is AccessResult.SUCCESS:
             body = response.json()
-            # Record ONLY whether a row exists and its column names — never
-            # the values, to avoid retrieving unnecessary user data.
-            if isinstance(body, list) and body and isinstance(body[0], dict):
-                probe.sample = {"columns": sorted(body[0].keys()), "row_present": True}
-            else:
-                probe.sample = {"row_present": bool(body)}
+            # Record ONLY whether a row exists and its column names — never the
+            # values, to avoid retrieving unnecessary user data. Only a non-empty
+            # list is exposed data: [] is the secure RLS default, and a dict is a
+            # PostgREST error object (406).
+            perms.select_row_present = isinstance(body, list) and bool(body)
+            probe.sample = {"row_present": perms.select_row_present}
+            probe.detail += (
+                ", row returned" if perms.select_row_present else ", no rows"
+            )
+            if perms.select_row_present and isinstance(body[0], dict):
+                probe.sample["columns"] = sorted(body[0].keys())
         elif response.status_code >= 400:
             probe.error = response.text[:200] or None
     except Exception as exc:  # noqa: BLE001
@@ -233,6 +238,12 @@ async def _probe_insert(
             json_body=[],  # Empty array => zero rows inserted.
         )
         result, detail = classify_response(response)
+        # A 0-row INSERT ([]) returns 2xx on the bare table-level GRANT even when
+        # RLS would block every real row, so a success here does NOT prove write
+        # access. Record it as inconclusive; only a denial (401/403) is decisive.
+        if result is AccessResult.SUCCESS:
+            result = AccessResult.INCONCLUSIVE
+            detail = f"{detail} — 0-row no-op, write not demonstrated"
         perms.insert = result
         probe.status_code = response.status_code
         probe.result = result
@@ -270,6 +281,11 @@ async def _probe_update(
             json_body={col: _IMPOSSIBLE},  # No-op on zero matched rows.
         )
         result, detail = classify_response(response)
+        # An impossible-filter PATCH matches zero rows and 2xx-es on the bare
+        # GRANT regardless of RLS, so a success is not write proof.
+        if result is AccessResult.SUCCESS:
+            result = AccessResult.INCONCLUSIVE
+            detail = f"{detail} — 0-row no-op, write not demonstrated"
         perms.update = result
         probe.status_code = response.status_code
         probe.result = result
@@ -306,6 +322,11 @@ async def _probe_delete(
             params={col: f"eq.{_IMPOSSIBLE}"},  # Matches nothing => 0 deleted.
         )
         result, detail = classify_response(response)
+        # An impossible-filter DELETE matches zero rows and 2xx-es on the bare
+        # GRANT regardless of RLS, so a success is not write proof.
+        if result is AccessResult.SUCCESS:
+            result = AccessResult.INCONCLUSIVE
+            detail = f"{detail} — 0-row no-op, write not demonstrated"
         perms.delete = result
         probe.status_code = response.status_code
         probe.result = result
@@ -345,9 +366,11 @@ async def _probe_rpc(
         )
         code = response.status_code
         if code in (400, 404):
-            # Function is present; we intentionally did not execute it.
-            perms.execute_rpc = AccessResult.SUCCESS
-            probe.result = AccessResult.SUCCESS
+            # The function exists (PostgREST resolved its signature) but we
+            # deliberately did not execute it, so execute permission is NOT
+            # demonstrated — "present", not "allowed".
+            perms.execute_rpc = AccessResult.INCONCLUSIVE
+            probe.result = AccessResult.INCONCLUSIVE
             probe.detail = f"HTTP {code} function present (not executed)"
         else:
             result, detail = classify_response(response)

@@ -61,6 +61,7 @@ def synthesize(result: AssessmentResult) -> None:
     # Storage
     st = matrix.get("Storage", {})
     s = max(
+        score(st.get("List", "")),
         score(st.get("Read", "")),
         score(st.get("Upload", ""), write=True),
         score(st.get("Delete", ""), write=True),
@@ -115,7 +116,7 @@ def _exec_summary(result: AssessmentResult, peak: int) -> str:
         4: "The exposed credential grants UNAUTHENTICATED WRITE access to project data — this is a critical exposure requiring immediate remediation.",
         3: "The exposed credential grants UNAUTHENTICATED READ access to project data and/or self-service authentication — a high-severity exposure.",
         2: "The exposed credential exposes reachable but access-controlled services; limited unauthenticated surface was observed.",
-        1: "The exposed credential is live but the assessed data-plane services appear to enforce authentication.",
+        1: "No unauthenticated data access was observed; the assessed data-plane services appear to enforce authentication.",
         0: "No unauthenticated data-plane access was observed for the assessed services.",
     }[peak]
 
@@ -146,7 +147,7 @@ def _mitigations(result: AssessmentResult) -> list[str]:
             'Realtime Database: replace permissive rules with `{ "rules": { ".read": "auth != null", ".write": "auth != null" } }` '
             "and review historical access logs."
         )
-    if open_("Storage", "Read") or open_("Storage", "Upload"):
+    if any(open_("Storage", cap) for cap in ("List", "Read", "Upload")):
         m.append(
             "Cloud Storage: restrict Storage Security Rules to authenticated principals and "
             "review bucket contents for sensitive objects."
@@ -201,9 +202,18 @@ def write_reports(result: AssessmentResult, out_dir: Path) -> dict[str, Path]:
     }
 
 
+def _authorization(result: AssessmentResult) -> str:
+    """Describe the recorded confirmation in one line."""
+    auth = result.authorization
+    if not auth:
+        return "not recorded"
+    return f"confirmed for {auth['target']} by {auth['method']}, {auth['confirmed_at']}"
+
+
 def _summary(result: AssessmentResult) -> dict:
     return {
         "project_id": result.config.get("project_id"),
+        "authorization": result.authorization,
         "overall_risk": result.overall_risk.value,
         "affected_services": result.affected_services,
         "api_key_valid": (
@@ -221,6 +231,13 @@ def _summary(result: AssessmentResult) -> dict:
     }
 
 
+_REPRO_INTRO = (
+    "Each command is the exact request behind a finding. The key is not included; "
+    "set it first:"
+)
+_REPRO_SETUP = "export FIREBASE_API_KEY='<the exposed key>'"
+
+
 # --------------------------------------------------------------------------- #
 # Markdown rendering
 # --------------------------------------------------------------------------- #
@@ -235,6 +252,7 @@ def _render_markdown(result: AssessmentResult) -> str:
         f"- **Assessment mode:** {'ACTIVE (mutating probes enabled)' if result.active_mode else 'READ-ONLY'}"
         f"{' + storage-write' if result.storage_write_mode else ''}"
     )
+    a(f"- **Authorization:** {_authorization(result)}")
     a(f"- **Started:** {result.started_at}")
     a(f"- **Finished:** {result.finished_at}\n")
 
@@ -248,6 +266,14 @@ def _render_markdown(result: AssessmentResult) -> str:
     for s in result.affected_services:
         a(f"- {s}")
     a("")
+
+    proofs = [ev for ev in result.evidence if ev.proves]
+    if proofs:
+        a("## Reproduction\n")
+        a(f"{_REPRO_INTRO}\n\n```bash\n{_REPRO_SETUP}\n```\n")
+        for ev in proofs:
+            a(f"### {ev.proves}\n\n```bash\n{ev.curl}\n```\n")
+            a(f"Observed: `HTTP {ev.status_code}`. {ev.note}\n")
 
     a("## Observed Permissions (Privilege Matrix)\n")
     for svc, caps in result.privilege_matrix.items():
@@ -294,8 +320,8 @@ def _render_markdown(result: AssessmentResult) -> str:
 # --------------------------------------------------------------------------- #
 _RISK_COLORS = {
     RiskLevel.CRITICAL: "#b00020",
-    RiskLevel.HIGH: "#d84315",
-    RiskLevel.MEDIUM: "#f9a825",
+    RiskLevel.HIGH: "#c93f12",
+    RiskLevel.MEDIUM: "#9a6700",
     RiskLevel.LOW: "#2e7d32",
     RiskLevel.INFO: "#546e7a",
 }
@@ -324,6 +350,17 @@ def _render_html(result: AssessmentResult) -> str:
     )
     mitigations = "".join(f"<li>{esc(m)}</li>" for m in result.mitigations)
     affected = "".join(f"<li>{esc(s)}</li>" for s in result.affected_services)
+    repro = "".join(
+        f"<h3>{esc(ev.proves or '')}</h3><pre>{esc(ev.curl or '')}</pre>"
+        f"<p>Observed: <code>HTTP {ev.status_code}</code>. {esc(ev.note or '')}</p>"
+        for ev in result.evidence
+        if ev.proves
+    )
+    if repro:
+        repro = (
+            f"<h2>Reproduction</h2><p>{esc(_REPRO_INTRO)}</p>"
+            f"<pre>{esc(_REPRO_SETUP)}</pre>{repro}"
+        )
     evidence_rows = "".join(
         f"<tr><td>{esc(ev.phase)}</td><td>{esc(ev.description)}</td>"
         f"<td>{esc(ev.method)}</td><td>{esc(str(ev.status_code))}</td></tr>"
@@ -345,8 +382,10 @@ def _render_html(result: AssessmentResult) -> str:
   th, td {{ border: 1px solid #8883; padding:.4rem .6rem; text-align:left; font-size:.92rem; }}
   th {{ background:#8881; }}
   code {{ background:#8882; padding:.1rem .3rem; border-radius:4px; }}
+  pre {{ background:#8882; padding:.6rem .8rem; border-radius:6px; font-size:.85rem;
+         white-space:pre-wrap; overflow-wrap:anywhere; }}
   .card {{ border:1px solid #8883; border-radius:10px; padding:1rem 1.2rem; margin:1rem 0; }}
-  .muted {{ color:#888; font-size:.85rem; }}
+  .muted {{ opacity:.75; font-size:.85rem; }}
   ul {{ margin:.4rem 0; }}
 </style></head><body>
 <h1>Firebase Exposed-Credential Impact Assessment</h1>
@@ -355,6 +394,7 @@ def _render_html(result: AssessmentResult) -> str:
   <p><b>Overall Risk:</b> <span class="risk">{esc(result.overall_risk.value.upper())}</span></p>
   <p><b>Mode:</b> {'ACTIVE (mutating probes)' if result.active_mode else 'READ-ONLY'}
      {'+ storage-write' if result.storage_write_mode else ''}</p>
+  <p><b>Authorization:</b> {esc(_authorization(result))}</p>
   <p class="muted">Started {esc(result.started_at)} · Finished {esc(str(result.finished_at))}</p>
 </div>
 
@@ -363,6 +403,8 @@ def _render_html(result: AssessmentResult) -> str:
 
 <h2>Affected Services</h2>
 <ul>{affected}</ul>
+
+{repro}
 
 <h2>Observed Permissions</h2>
 {matrix_html()}

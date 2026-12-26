@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import secrets
 
-from ..classify import classify
+from ..classify import READABLE_404, classify
 from ..context import PhaseContext
 from ..logging_setup import get_logger
 from ..models import AccessState, PhaseResult
@@ -59,6 +59,10 @@ async def run(ctx: PhaseContext) -> PhaseResult:
     result.states["list"] = list_state
     result.findings["public_listing"] = list_state.value
     if list_state is AccessState.ACCESSIBLE:
+        listing.proves(
+            "Cloud Storage: public listing",
+            "The bucket listed its objects without credentials.",
+        )
         result.notes.append("Bucket permits UNAUTHENTICATED object listing.")
 
     # -- Read posture ------------------------------------------------------ #
@@ -77,6 +81,7 @@ async def run(ctx: PhaseContext) -> PhaseResult:
     result.states["read"] = read_state
     result.findings["public_read"] = read_state.value
     if read_state is AccessState.ACCESSIBLE:
+        read.proves("Cloud Storage: public object read", READABLE_404)
         result.notes.append("Bucket permits UNAUTHENTICATED object read (public read).")
 
     # -- Upload / delete (guarded) ---------------------------------------- #
@@ -141,6 +146,10 @@ async def _probe_upload_delete(
 
     delete_state = AccessState.SKIPPED
     if up.ok:
+        up.proves(
+            "Cloud Storage: public upload",
+            "The object was stored, then deleted. Re-running this uploads it again.",
+        )
         # Clean up whatever we created, and simultaneously learn delete posture.
         dele = await ctx.client.request(
             "DELETE",
@@ -149,6 +158,11 @@ async def _probe_upload_delete(
             description="ACTIVE storage delete probe / cleanup of uploaded object",
         )
         delete_state = classify(dele.status_code)
+        if dele.ok:
+            dele.proves(
+                "Cloud Storage: public delete",
+                "The object uploaded above was deleted without credentials.",
+            )
         logger.info(
             "Storage upload probe succeeded; cleanup delete => %s", delete_state.value
         )

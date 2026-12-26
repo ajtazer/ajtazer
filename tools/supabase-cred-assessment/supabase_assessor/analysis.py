@@ -49,6 +49,21 @@ def synthesize_service_rows(
             assessment.resources.append(row)
 
 
+def _repro(assessment: Assessment, method: str, *paths: str) -> list[dict[str, str]]:
+    """Return the recorded requests to ``paths``, as commands with their outcome."""
+    probes = {
+        p.url: p
+        for p in assessment.probes
+        if p.method == method and p.curl and p.status_code
+    }
+    urls = [f"{assessment.supabase_url}/{path}" for path in paths]
+    return [
+        {"curl": str(probes[url].curl), "observed": str(probes[url].detail)}
+        for url in urls
+        if url in probes
+    ]
+
+
 def build_findings(assessment: Assessment) -> None:
     """Populate ``assessment.findings`` and set ``assessment.overall_risk``."""
     findings: list[Finding] = []
@@ -70,6 +85,7 @@ def build_findings(assessment: Assessment) -> None:
                     "invalidate the old one. Audit access logs for use of the "
                     "leaked key."
                 ),
+                repro=_repro(assessment, "GET", "rest/v1/"),
             )
         )
     elif assessment.jwt.key_kind in {"anon", "publishable"}:
@@ -87,6 +103,7 @@ def build_findings(assessment: Assessment) -> None:
                     "Confirm RLS is enabled and correct on every exposed table. "
                     "Rotate the key if the exposure is unexpected."
                 ),
+                repro=_repro(assessment, "GET", "rest/v1/"),
             )
         )
 
@@ -131,6 +148,9 @@ def build_findings(assessment: Assessment) -> None:
                     "Review Row Level Security policies on each relation; "
                     "restrict or rotate as appropriate."
                 ),
+                repro=_repro(
+                    assessment, "GET", *(f"rest/v1/{r.name}" for r in readable)
+                ),
             )
         )
 
@@ -159,6 +179,9 @@ def build_findings(assessment: Assessment) -> None:
                 recommendation=(
                     "Confirm an RLS policy (not mere emptiness) withheld the "
                     "rows, and keep RLS enabled on every exposed relation."
+                ),
+                repro=_repro(
+                    assessment, "GET", *(f"rest/v1/{r.name}" for r in reachable_empty)
                 ),
             )
         )
@@ -195,6 +218,7 @@ def build_findings(assessment: Assessment) -> None:
                 description="Public buckets serve their objects without auth.",
                 affected=[b.get("id") or b.get("name", "") for b in public_buckets],
                 recommendation=("Confirm no sensitive objects live in public buckets."),
+                repro=_repro(assessment, "GET", "storage/v1/bucket"),
             )
         )
     writable_buckets = [
@@ -211,6 +235,12 @@ def build_findings(assessment: Assessment) -> None:
                 description="Optional write/delete probes succeeded on storage.",
                 affected=[r.name for r in writable_buckets],
                 recommendation="Restrict storage policies and rotate the key.",
+                repro=[
+                    {"curl": str(p.curl), "observed": str(p.detail)}
+                    for p in assessment.probes
+                    if p.label.startswith("[OPTIONAL] Upload")
+                    and p.result is AccessResult.SUCCESS
+                ],
             )
         )
 
@@ -229,6 +259,7 @@ def build_findings(assessment: Assessment) -> None:
                 ),
                 affected=["auth/v1/admin/users"],
                 recommendation="Rotate the key now and review auth audit logs.",
+                repro=_repro(assessment, "GET", "auth/v1/admin/users"),
             )
         )
 

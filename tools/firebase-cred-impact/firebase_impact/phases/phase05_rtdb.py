@@ -57,6 +57,10 @@ async def run(ctx: PhaseContext) -> PhaseResult:
     result.states["read"] = read_state
     result.findings["public_read"] = read_state.value
     if read_state is AccessState.ACCESSIBLE:
+        read.proves(
+            "Realtime Database: unauthenticated read",
+            "The root answered without credentials (shallow: key names only).",
+        )
         result.notes.append("Realtime Database allows UNAUTHENTICATED read (public).")
     else:
         result.notes.append(f"Realtime Database read => {read_state.value}.")
@@ -89,6 +93,10 @@ async def _probe_write(ctx: PhaseContext, base: str) -> AccessState:
     )
     state = classify(resp.status_code)
     if resp.ok:
+        resp.proves(
+            "Realtime Database: unauthenticated write",
+            "The node was written, then deleted. Re-running this writes it again.",
+        )
         await ctx.client.request(
             "DELETE",
             url,

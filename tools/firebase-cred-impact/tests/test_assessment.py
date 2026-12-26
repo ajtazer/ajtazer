@@ -9,7 +9,9 @@ sign-in. No network, no real project.
 from __future__ import annotations
 
 import asyncio
+import html
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -28,6 +30,7 @@ from firebase_impact.models import FirebaseConfig, RiskLevel
 from firebase_impact.orchestrator import run_assessment
 
 KEY = "AIza-not-a-real-key"
+RTDB = "https://demo-project-default-rtdb.firebaseio.com"
 _RealAsyncClient = httpx.AsyncClient
 
 
@@ -45,7 +48,8 @@ class FakeProject:
     anonymous: bool = False
     email: bool = False
     firestore: str = "locked"  # open / locked / absent
-    storage: tuple[str, ...] = ()  # rules that allow: get / list
+    storage: tuple[str, ...] = ()  # rules that allow: get / list / create / delete
+    rtdb: str = "locked"  # open / locked
     accounts: set[str] = field(default_factory=set)
     created: int = 0
 
@@ -57,14 +61,25 @@ class FakeProject:
             if self.firestore == "absent":
                 return _error("The database (default) does not exist for project", 404)
             if self.firestore == "locked":
-                return _error("Missing or insufficient permissions.", 403)
+                # Google sometimes echoes the caller's key in an error.
+                return _error(f"Permission denied for consumer api_key:{KEY}", 403)
+            if request.method != "GET":
+                return httpx.Response(200, json={})
             return _error('Document "x" not found.', 404)
         if host == "firebasestorage.googleapis.com":
-            if path.endswith("/o"):
-                allowed, found = "list" in self.storage, httpx.Response(200, json={})
-            else:
-                allowed, found = "get" in self.storage, _error("Not Found.", 404)
-            return found if allowed else _error("Permission denied.", 403)
+            rule = {"POST": "create", "DELETE": "delete"}.get(
+                request.method, "list" if path.endswith("/o") else "get"
+            )
+            if rule not in self.storage:
+                return _error("Permission denied.", 403)
+            missing = _error("Not Found.", 404)
+            return missing if rule == "get" else httpx.Response(200, json={})
+        if host.endswith(".firebaseio.com"):
+            if self.rtdb == "locked":
+                return httpx.Response(401, json={"error": "Permission denied"})
+            return httpx.Response(200, json={"users": True})
+        if host.endswith(".cloudfunctions.net"):
+            return httpx.Response(200, json={})
         return httpx.Response(404)
 
     def _identity_toolkit(self, path: str, request: httpx.Request) -> httpx.Response:
@@ -104,10 +119,15 @@ class FakeProject:
 
 @pytest.fixture
 def assess(monkeypatch, tmp_path):
-    def run(project: FakeProject, **flags):
+    def run(project, bucket: str | None = None, **flags):
         client = partial(_RealAsyncClient, transport=httpx.MockTransport(project))
         monkeypatch.setattr(httpx, "AsyncClient", client)
-        config = FirebaseConfig(project_id="demo-project", api_key=KEY)
+        config = FirebaseConfig(
+            project_id="demo-project",
+            api_key=KEY,
+            database_url=RTDB,
+            storage_bucket=bucket,
+        )
         console = Console(quiet=True)
         return asyncio.run(run_assessment(config, tmp_path, console=console, **flags))
 
@@ -181,9 +201,9 @@ def test_revoked_key_is_not_reported_live(assess) -> None:
 def cli(monkeypatch, tmp_path):
     """Run the real CLI against a locked project; returns (result, requests, report)."""
 
-    def run(*args: str, typed: str = ""):
+    def run(*args: str, typed: str = "", project: FakeProject | None = None):
         requests: list[httpx.Request] = []
-        project = FakeProject()
+        project = project or FakeProject()
 
         def record(request: httpx.Request) -> httpx.Response:
             requests.append(request)
@@ -194,7 +214,11 @@ def cli(monkeypatch, tmp_path):
         argv = ["assess", "-p", "demo-project", "-k", KEY, "-o", str(tmp_path), *args]
         result = CliRunner().invoke(app, argv, input=typed)
         report = tmp_path / "raw_results.json"
-        return result, requests, json.loads(report.read_text()) if requests else None
+        return (
+            result,
+            requests,
+            json.loads(report.read_text("utf-8")) if requests else None,
+        )
 
     return run
 
@@ -221,6 +245,87 @@ def test_authorization_is_recorded_in_the_report(cli, args, typed, method) -> No
     assert report["authorization"]["target"] == "demo-project"
 
 
+# --- Reproduction ----------------------------------------------------------- #
+def _shell_args(command: str, cwd: Path, **env: str) -> list[str]:
+    """What a real shell hands to curl when ``command`` is pasted into it."""
+    done = subprocess.run(
+        ["sh", "-c", 'curl() { printf "%s\\n" "$@"; }\n' + command],
+        cwd=cwd,
+        env={**os.environ, **env},
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
+    )
+    return done.stdout.splitlines()
+
+
+def _curl_call(args: list[str]) -> tuple[str, str, str]:
+    """Return the (method, url, body) that curl would send for ``args``."""
+    options = dict(zip(args, args[1:]))
+    (url,) = [arg for arg in args if arg.startswith("https://")]
+    return options.get("-X", "GET"), url, options.get("--data-raw", "")
+
+
+needs_sh = pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+
+
+WIDE_OPEN = dict(
+    firestore="open",
+    rtdb="open",
+    storage=("get", "list", "create", "delete"),
+    email=True,
+    anonymous=True,
+)
+
+
+@needs_sh
+@pytest.mark.parametrize("active", [False, True])
+def test_every_finding_has_a_working_reproduction(assess, tmp_path, active) -> None:
+    sent: list[tuple[str, str, str]] = []
+    project = FakeProject(**WIDE_OPEN)
+
+    def record(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, str(request.url), request.content.decode()))
+        return project(request)
+
+    result = assess(record, active=active, storage_write=active, function_names=["api"])
+    proofs = [ev for ev in result.evidence if ev.proves]
+    services = {service.split(" (")[0] for service in result.affected_services}
+    assert {ev.proves.split(":")[0] for ev in proofs} == services
+
+    markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
+    page = html.unescape((tmp_path / "report.html").read_text(encoding="utf-8"))
+    for ev in proofs:
+        assert f"### {ev.proves}\n\n```bash\n{ev.curl}\n```" in markdown
+        assert ev.curl in page
+        args = _shell_args(ev.curl, tmp_path, FIREBASE_API_KEY=KEY)
+        assert _curl_call(args) in sent
+
+
+@needs_sh
+def test_reproduction_cannot_run_code_from_a_leaked_config(assess, tmp_path) -> None:
+    # $IFS stands in for a space, which would be percent-encoded and so harmless.
+    hostile = "x';touch$IFS.pwned;'$(touch$IFS.pwned)"
+    result = assess(FakeProject(storage=("get",)), bucket=hostile)
+    (proof,) = [ev for ev in result.evidence if ev.proves]
+    assert len(_shell_args(proof.curl, tmp_path)) == 2  # -i and one URL
+    assert not (tmp_path / ".pwned").exists()
+
+
+def test_no_artifact_holds_the_key_or_a_token(cli, tmp_path) -> None:
+    for project in (FakeProject(**WIDE_OPEN), FakeProject()):
+        flags = ["--i-am-authorized", "--active", "--storage-write", "-v"]
+        assert cli(*flags, project=project)[0].exit_code == 0
+        written = [p for p in tmp_path.rglob("*") if p.is_file()]
+        assert {"report.md", "raw_results.json", "assessment.log"} <= {
+            p.name for p in written
+        }
+        for path in written:
+            text = path.read_text(encoding="utf-8")
+            for secret in (KEY, "id-token-", "refresh-secret"):
+                assert secret not in text, path.name
+
+
 # --- Browser port ----------------------------------------------------------- #
 NODE = shutil.which("node")
 PAGE = Path(__file__).parents[1] / "web" / "index.html"
@@ -239,6 +344,7 @@ globalThis.fetch = (url, o = {}) => realFetch("%s", {method: "POST",
 _RUN = """
 (async () => {
   $("projectId").value = "demo-project"; $("apiKey").value = "%s";
+  $("databaseURL").value = "%s";
   $("authorized").checked = true;
   await run();
   const find = (n) => n.className === "risk" ? n : n.kids.map(find).find(Boolean);
@@ -271,7 +377,7 @@ def _web_risk(project: FakeProject) -> str:
             url = f"http://127.0.0.1:{server.server_port}/"
             done = subprocess.run(
                 [str(NODE), "-"],
-                input=_BROWSER % url + script + _RUN % KEY,
+                input=_BROWSER % url + script + _RUN % (KEY, RTDB),
                 capture_output=True,
                 encoding="utf-8",
                 timeout=60,
@@ -291,6 +397,7 @@ def _web_risk(project: FakeProject) -> str:
         ({"firestore": "absent"}, "low"),
         ({"storage": ("get",)}, "high"),
         ({"storage": ("list",)}, "high"),
+        ({"rtdb": "open"}, "high"),
         ({"email": True}, "high"),
         ({"anonymous": True}, "low"),  # needs --active to confirm
         ({"key_live": False}, "low"),

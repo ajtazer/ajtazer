@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import secrets
 
-from ..classify import classify
+from ..classify import READABLE_404, classify
 from ..context import PhaseContext
 from ..logging_setup import get_logger
 from ..models import AccessState, PhaseResult
@@ -82,7 +82,8 @@ async def run(ctx: PhaseContext) -> PhaseResult:
     result.states["read"] = read_state
     result.findings["unauthenticated_read"] = read_state.value
     result.findings["single_document_probe"] = read_state.value
-    if read_state is AccessState.ACCESSIBLE and single.status_code == 404:
+    if read_state is AccessState.ACCESSIBLE:
+        single.proves("Firestore: unauthenticated read", READABLE_404)
         result.notes.append(
             "Unauthenticated document read reached Firestore and was permitted "
             "(probe doc absent, but the rules did not deny the read — public read)."
@@ -126,6 +127,10 @@ async def _probe_write(ctx: PhaseContext, docs_base: str) -> AccessState:
     )
     state = classify(resp.status_code)
     if resp.ok:
+        resp.proves(
+            "Firestore: unauthenticated write",
+            "The document was created, then deleted. Re-running this creates it again.",
+        )
         # Best-effort cleanup so we do not leave probe artifacts behind.
         await ctx.client.request(
             "DELETE",

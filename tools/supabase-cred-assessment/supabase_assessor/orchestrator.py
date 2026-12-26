@@ -155,6 +155,8 @@ async def run_assessment(
             # --- Analysis + Phase 8: evidence/report generation ---
             progress.update(overall, description="Phase 8: evidence & reports")
             log.info("Analysis + Phase 8: evidence collection")
+            for probe in assessment.probes:
+                probe.curl = client.curls.get((probe.method, probe.url))
             analysis.build_findings(assessment)
             assessment.finished_at = datetime.now(timezone.utc).isoformat()
             reporting.write_reports(assessment, out_dir)

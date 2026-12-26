@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import html
 import json
+import os
 import shutil
 import subprocess
 import threading
@@ -55,12 +57,14 @@ class FakeProject:
     public_bucket: bool = False
     uploads: bool = False
     role: str = "anon"
+    table: str = "widgets"
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         method, path = request.method, request.url.path
         if path == "/rest/v1/":
-            return httpx.Response(200, json=OPENAPI)
-        if path == "/rest/v1/widgets":
+            paths = {**OPENAPI["paths"], f"/{self.table}": {"get": {}, "post": {}}}
+            return httpx.Response(200, json={**OPENAPI, "paths": paths})
+        if path in ("/rest/v1/widgets", f"/rest/v1/{self.table}"):
             if method == "GET":
                 return httpx.Response(
                     200, json=[{"id": 1, "secret_col": 2}][: self.rows]
@@ -85,13 +89,13 @@ class FakeProject:
 
 @pytest.fixture
 def assess(monkeypatch, tmp_path):
-    def run(project: FakeProject, **flags):
+    def run(project, key: str = "", **flags):
         client = partial(_RealAsyncClient, transport=httpx.MockTransport(project))
         monkeypatch.setattr(httpx, "AsyncClient", client)
         return asyncio.run(
             run_assessment(
                 supabase_url=URL,
-                supabase_key=make_key(project.role),
+                supabase_key=key or make_key(project.role),
                 out_dir=tmp_path,
                 console=Console(quiet=True),
                 **flags,
@@ -106,9 +110,9 @@ def assess(monkeypatch, tmp_path):
 def cli(monkeypatch, tmp_path):
     """Run the real CLI against a locked-down project; returns (result, requests, report)."""
 
-    def run(*args: str, typed: str = ""):
+    def run(*args: str, typed: str = "", project: FakeProject | None = None):
         requests: list[httpx.Request] = []
-        project = FakeProject()
+        project = project or FakeProject()
 
         def record(request: httpx.Request) -> httpx.Response:
             requests.append(request)
@@ -119,7 +123,11 @@ def cli(monkeypatch, tmp_path):
         argv = ["-u", URL, "-k", make_key("anon"), "-o", str(tmp_path), *args]
         result = CliRunner().invoke(app, argv, input=typed)
         report = tmp_path / "raw.json"
-        return result, requests, json.loads(report.read_text()) if requests else None
+        return (
+            result,
+            requests,
+            json.loads(report.read_text("utf-8")) if requests else None,
+        )
 
     return run
 
@@ -144,6 +152,84 @@ def test_authorization_is_recorded_in_the_report(cli, args, typed, method) -> No
     assert requests
     assert report["authorization"]["method"] == method
     assert report["authorization"]["target"] == "abcdefghijklmnop.supabase.co"
+
+
+# --- Reproduction ----------------------------------------------------------- #
+def _shell_args(command: str, cwd: Path, **env: str) -> list[str]:
+    """What a real shell hands to curl when ``command`` is pasted into it."""
+    done = subprocess.run(
+        ["sh", "-c", 'curl() { printf "%s\\n" "$@"; }\n' + command],
+        cwd=cwd,
+        env={**os.environ, **env},
+        capture_output=True,
+        encoding="utf-8",
+        check=True,
+    )
+    return done.stdout.splitlines()
+
+
+def _curl_call(args: list[str]) -> tuple[str, str, str]:
+    """Return the (method, url, body) that curl would send for ``args``."""
+    options = dict(zip(args, args[1:]))
+    (url,) = [arg for arg in args if arg.startswith("https://")]
+    return options.get("-X", "GET"), url, options.get("--data-raw", "")
+
+
+needs_sh = pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+
+
+@needs_sh
+def test_every_finding_has_a_working_reproduction(assess, tmp_path) -> None:
+    key = make_key("service_role")
+    project = FakeProject(
+        rows=1, uploads=True, public_bucket=True, role="service_role", table="empty"
+    )
+    sent: list[tuple[str, str, str]] = []
+
+    def record(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, str(request.url), request.content.decode()))
+        if request.url.path.endswith("/empty") and request.method == "GET":
+            return httpx.Response(200, json=[])
+        return project(request)
+
+    result = assess(record, key=key, write_probes=True)
+    assert [f.title for f in result.findings if not f.repro] == []
+    assert len(result.findings) == 6
+
+    markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
+    page = html.unescape((tmp_path / "report.html").read_text(encoding="utf-8"))
+    for proof in (proof for finding in result.findings for proof in finding.repro):
+        assert f"```bash\n{proof['curl']}\n```\n\nObserved: {proof['observed']}" in (
+            markdown
+        )
+        assert proof["curl"] in page
+        args = _shell_args(proof["curl"], tmp_path, SUPABASE_KEY=key)
+        assert _curl_call(args) in sent
+        assert f"apikey: {key}" in args
+        assert f"Authorization: Bearer {key}" in args
+
+
+@needs_sh
+def test_reproduction_cannot_run_code_from_the_target(assess, tmp_path) -> None:
+    """Relation names come from the target's own OpenAPI document."""
+    # $IFS stands in for a space, which would be percent-encoded and so harmless.
+    hostile = "x';touch$IFS.pwned;'$(touch$IFS.pwned)"
+    result = assess(FakeProject(rows=1, table=hostile))
+    proofs = [p["curl"] for f in result.findings for p in f.repro]
+    assert any("pwned" in curl for curl in proofs)
+    for curl in proofs:
+        _shell_args(curl, tmp_path)
+    assert not (tmp_path / ".pwned").exists()
+
+
+def test_no_artifact_holds_the_key(cli, tmp_path) -> None:
+    project = FakeProject(rows=1, uploads=True, public_bucket=True)
+    flags = ["--i-am-authorized", "--write-probes", "--active", "-v"]
+    assert cli(*flags, project=project)[0].exit_code == 0
+    written = [p for p in tmp_path.rglob("*") if p.is_file()]
+    assert {"report.md", "raw.json", "assessment.log"} <= {p.name for p in written}
+    for path in written:
+        assert make_key("anon") not in path.read_text(encoding="utf-8"), path.name
 
 
 # --- Browser port ----------------------------------------------------------- #

@@ -78,6 +78,10 @@ async def _probe_function(ctx: PhaseContext, name: str, region: str, url: str) -
         # 2xx/3xx/4xx (other than auth) means the function is publicly invokable.
         state = AccessState.ACCESSIBLE
         auth_required = False
+        resp.proves(
+            f"Cloud Functions: public endpoint {name} ({region})",
+            "The function answered without asking for credentials.",
+        )
 
     allow = ""
     if resp.response is not None:

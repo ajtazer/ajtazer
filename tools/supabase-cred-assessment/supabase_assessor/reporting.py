@@ -29,6 +29,11 @@ _SEVERITY_COLOR: dict[Severity, str] = {
 }
 
 
+# Reproduction commands shown per finding; the rest are in raw.json.
+_MAX_REPRO = 5
+_REPRO_SETUP = "export SUPABASE_KEY='<the leaked key>'"
+
+
 def write_reports(assessment: Assessment, out_dir: Path) -> dict[str, Path]:
     """Write every evidence artefact and return a map of name -> path."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -165,6 +170,10 @@ def _render_markdown(assessment: Assessment, summary: dict) -> str:
 
     # Technical Findings
     add("\n## Technical Findings\n")
+    add(
+        "The commands under each finding are the exact requests behind it. The key is "
+        f"not included; set it first:\n\n```bash\n{_REPRO_SETUP}\n```\n"
+    )
     for i, f in enumerate(assessment.findings, 1):
         add(f"### {i}. {f.title}  \n**Severity:** {f.severity.value.upper()}\n")
         add(f"{f.description}\n")
@@ -174,6 +183,10 @@ def _render_markdown(assessment: Assessment, summary: dict) -> str:
                 add(f"- `{a}`")
             if len(f.affected) > 50:
                 add(f"- … and {len(f.affected) - 50} more")
+        for proof in f.repro[:_MAX_REPRO]:
+            add(f"\n```bash\n{proof['curl']}\n```\n\nObserved: {proof['observed']}")
+        if len(f.repro) > _MAX_REPRO:
+            add(f"\n… and {len(f.repro) - _MAX_REPRO} more in `raw.json`.")
         add(f"\n**Recommended mitigation:** {f.recommendation}\n")
 
     # Affected Resources / Privilege Matrix
@@ -233,6 +246,13 @@ def _render_html(assessment: Assessment, summary: dict) -> str:
     for f in assessment.findings:
         color = _SEVERITY_COLOR[f.severity]
         affected = "".join(f"<li><code>{esc(a)}</code></li>" for a in f.affected[:50])
+        repro = "".join(
+            f"<pre>{esc(proof['curl'])}</pre>"
+            f'<p class="muted">Observed: {esc(proof["observed"])}</p>'
+            for proof in f.repro[:_MAX_REPRO]
+        )
+        if len(f.repro) > _MAX_REPRO:
+            repro += f"<p>… and {len(f.repro) - _MAX_REPRO} more in raw.json.</p>"
         findings_html.append(
             f"""
             <div class="finding">
@@ -243,6 +263,7 @@ def _render_html(assessment: Assessment, summary: dict) -> str:
               <p>{esc(f.description)}</p>
               <details><summary>Affected ({len(f.affected)})</summary>
                 <ul>{affected}</ul></details>
+              {repro}
               <p class="mitig"><strong>Mitigation:</strong> {esc(f.recommendation)}</p>
             </div>
             """
@@ -298,6 +319,8 @@ def _render_html(assessment: Assessment, summary: dict) -> str:
   h1 {{ border-bottom:2px solid {risk_color}; padding-bottom:.4rem; }}
   code {{ background:#1c1f26; padding:.1rem .3rem; border-radius:4px;
          font-size:.85em; word-break:break-all; }}
+  pre {{ background:#1c1f26; padding:.6rem .8rem; border-radius:6px; font-size:.85rem;
+        white-space:pre-wrap; overflow-wrap:anywhere; }}
   .risk {{ display:inline-block; padding:.35rem .8rem; border-radius:6px;
           color:#fff; font-weight:700; background:{risk_color}; }}
   table {{ border-collapse:collapse; width:100%; margin:1rem 0;
@@ -339,6 +362,9 @@ bucket(s).</p>
 <table>{cred_rows}</table>
 
 <h2>Technical Findings</h2>
+<p>The commands under each finding are the exact requests behind it. The key is not
+included; set it first:</p>
+<pre>{esc(_REPRO_SETUP)}</pre>
 {''.join(findings_html)}
 
 <h2>Affected Resources — Privilege Matrix</h2>

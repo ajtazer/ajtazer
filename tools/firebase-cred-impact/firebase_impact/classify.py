@@ -9,6 +9,12 @@ from __future__ import annotations
 
 from .models import AccessState
 
+# Why a 404 is the evidence for a public read (see ``missing_is_accessible``).
+READABLE_404 = (
+    "A 404 here means the rules allowed the read and only the probe object is "
+    "missing. A denied read returns 403."
+)
+
 
 def classify(status: int | None, *, missing_is_accessible: bool = False) -> AccessState:
     """Map an HTTP status code to a normalised access verdict.

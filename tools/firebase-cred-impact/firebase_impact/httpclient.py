@@ -15,6 +15,8 @@ redirects and it caps concurrency at the caller-supplied limit.
 from __future__ import annotations
 
 import asyncio
+import re
+import shlex
 from typing import Any, Mapping, Optional
 
 import httpx
@@ -51,6 +53,13 @@ class HttpResult:
     def __init__(self, response: Optional[httpx.Response], error: Optional[str] = None):
         self.response = response
         self.error = error
+        self.evidence: Optional[Evidence] = None
+
+    def proves(self, finding: str, because: str) -> None:
+        """Mark this request as the reproduction of a finding ("Service: what")."""
+        if self.evidence is not None:
+            self.evidence.proves = finding
+            self.evidence.note = because
 
     @property
     def status_code(self) -> Optional[int]:
@@ -144,7 +153,7 @@ class AsyncHttpClient:
                         logger.debug(
                             "Transient %s from %s; retry %d after %ss",
                             response.status_code,
-                            _mask_url(url),
+                            _mask(url),
                             attempt,
                             backoff,
                         )
@@ -157,7 +166,7 @@ class AsyncHttpClient:
                         backoff = 2 ** (attempt - 1)
                         logger.debug(
                             "Transport error for %s (%s); retry %d after %ss",
-                            _mask_url(url),
+                            _mask(url),
                             last_error,
                             attempt,
                             backoff,
@@ -167,7 +176,9 @@ class AsyncHttpClient:
 
         result = HttpResult(response, error=last_error)
         if record:
-            self._record(method, url, phase, description, result, kwargs)
+            result.evidence = self._record(
+                method, url, phase, description, result, kwargs
+            )
         return result
 
     # Convenience verbs ---------------------------------------------------- #
@@ -189,7 +200,7 @@ class AsyncHttpClient:
         description: str,
         result: HttpResult,
         kwargs: Mapping[str, Any],
-    ) -> None:
+    ) -> Evidence:
         """Append a sanitized :class:`Evidence` record for this request."""
         resp = result.response
         response_headers: dict[str, str] = {}
@@ -200,33 +211,55 @@ class AsyncHttpClient:
                 for k, v in resp.headers.items()
                 if k.lower() in _INTERESTING_HEADERS
             }
-            body = resp.text or ""
+            body = _mask(resp.text or "")
             excerpt = body[:_MAX_BODY_EXCERPT]
             if len(body) > _MAX_BODY_EXCERPT:
                 excerpt += " …[truncated]"
 
-        # Never echo the api key back in evidence urls.
-        safe_url = _mask_url(url)
-
-        self._evidence.append(
-            Evidence(
-                phase=phase,
-                description=description,
-                method=method,
-                url=safe_url,
-                status_code=result.status_code,
-                request_headers={
-                    "User-Agent": self._client.headers.get("User-Agent", "")
-                },
-                response_headers=response_headers,
-                response_excerpt=excerpt,
-                note=result.error,
-            )
+        # Rebuilt rather than read off the response, which after a redirect belongs
+        # to a different request and after a transport error does not exist.
+        request = self._client.build_request(method, url, **kwargs)
+        evidence = Evidence(
+            phase=phase,
+            description=description,
+            method=method,
+            url=_mask(str(request.url)),
+            status_code=result.status_code,
+            request_headers={"User-Agent": self._client.headers.get("User-Agent", "")},
+            response_headers=response_headers,
+            response_excerpt=excerpt,
+            note=result.error,
+            curl=_mask(_as_curl(request)),
         )
+        self._evidence.append(evidence)
+        return evidence
 
 
-def _mask_url(url: str) -> str:
-    """Redact the ``key=`` query parameter from a URL before it is stored."""
-    import re
+_SECRETS = re.compile(
+    r"([?&]key=)[^&#'\"\s]+"  # the API key in a URL
+    r'|("(?:idToken|refreshToken)"\s*:\s*")[^"]+'  # an account --active signed in to
+    r"|AIza[0-9A-Za-z_\-]{10,}"  # the API key echoed back in an error
+)
 
-    return re.sub(r"(key=)AIza[0-9A-Za-z_\-]+", r"\1AIza…[redacted]", url)
+
+def _mask(text: str) -> str:
+    """Redact the API key and sign-in tokens from text that will be stored."""
+    return _SECRETS.sub(lambda m: (m[1] or m[2] or "") + "[redacted]", text)
+
+
+def _as_curl(request: httpx.Request) -> str:
+    """Render ``request`` as a shell command, with $FIREBASE_API_KEY for the key.
+
+    Everything else is quoted by ``shlex``: a leaked config can be bait, and this is
+    meant to be pasted into a terminal.
+    """
+    verb = {"GET": [], "HEAD": ["-I"]}.get(request.method, ["-X", request.method])
+    parts = ["curl", "-i", *verb]
+    if request.content:
+        if content_type := request.headers.get("Content-Type"):
+            parts += ["-H", f"Content-Type: {content_type}"]
+        parts += ["--data-raw", request.content.decode()]
+    command = shlex.join([*parts, str(request.url)])
+    # Step out of the single quotes around the URL just for the variable.
+    command = re.sub(r"([?&]key=)[^&#'\"\s]+", r"""\1'"$FIREBASE_API_KEY"'""", command)
+    return command.removesuffix("''")

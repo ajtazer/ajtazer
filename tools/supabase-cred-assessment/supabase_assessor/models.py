@@ -63,6 +63,7 @@ class ProbeRecord:
     status_code: int | None = None  # Raw HTTP status, if any.
     detail: str | None = None  # Short human-readable detail.
     error: str | None = None  # Error string if the probe failed.
+    curl: str | None = None  # The same request, with $SUPABASE_KEY for the key.
     # A small, bounded response sample. We never store full table dumps here.
     sample: Any | None = None
     timestamp: str = field(
@@ -139,6 +140,8 @@ class Finding:
     description: str
     affected: list[str] = field(default_factory=list)
     recommendation: str = ""
+    # The requests that demonstrate it: {"curl": ..., "observed": ...}.
+    repro: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass

@@ -11,6 +11,7 @@ Responsibilities:
 from __future__ import annotations
 
 import asyncio
+import shlex
 from dataclasses import dataclass
 from typing import Any
 
@@ -60,6 +61,8 @@ class SupabaseHTTPClient:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._max_retries = max_retries
+        # (method, url without query) -> the request as a curl command.
+        self.curls: dict[tuple[str, str], str] = {}
         self._log = get_logger()
         # Supabase expects the key in BOTH the apikey header and as a Bearer
         # token; PostgREST/GoTrue/Storage each read from one or the other.
@@ -127,6 +130,14 @@ class SupabaseHTTPClient:
         if headers:
             merged_headers.update(headers)
 
+        self.curls[method, full_url] = _as_curl(
+            self._client.build_request(
+                method, full_url, params=params, json=json_body, content=content
+            ),
+            headers or {},
+            auth=auth,
+        )
+
         last_exc: Exception | None = None
         for attempt in range(1, self._max_retries + 1):
             try:
@@ -185,3 +196,26 @@ class SupabaseHTTPClient:
         # Exhausted retries — re-raise the last network error for the caller.
         assert last_exc is not None
         raise last_exc
+
+
+def _as_curl(request: httpx.Request, headers: dict[str, str], *, auth: bool) -> str:
+    """Render ``request`` as a shell command, with $SUPABASE_KEY for the key.
+
+    Everything else is quoted by ``shlex``: relation and column names come from the
+    target, and this is meant to be pasted into a terminal.
+    """
+    parts = ["curl", "-i"]
+    if request.method != "GET":
+        parts += ["-X", request.method]
+    if "Content-Type" in request.headers:
+        headers = {"Content-Type": request.headers["Content-Type"], **headers}
+    for name, value in headers.items():
+        parts += ["-H", f"{name}: {value}"]
+    if request.content:
+        parts += ["--data-raw", request.content.decode()]
+    command = shlex.join([*parts, str(request.url)])
+    if auth:
+        command += (
+            ' -H "apikey: $SUPABASE_KEY" -H "Authorization: Bearer $SUPABASE_KEY"'
+        )
+    return command

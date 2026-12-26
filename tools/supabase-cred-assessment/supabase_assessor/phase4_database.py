@@ -204,6 +204,9 @@ async def _probe_select(
             # PostgREST error object (406).
             perms.select_row_present = isinstance(body, list) and bool(body)
             probe.sample = {"row_present": perms.select_row_present}
+            probe.detail += (
+                ", row returned" if perms.select_row_present else ", no rows"
+            )
             if perms.select_row_present and isinstance(body[0], dict):
                 probe.sample["columns"] = sorted(body[0].keys())
         elif response.status_code >= 400:

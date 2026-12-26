@@ -231,6 +231,13 @@ def _summary(result: AssessmentResult) -> dict:
     }
 
 
+_REPRO_INTRO = (
+    "Each command is the exact request behind a finding. The key is not included; "
+    "set it first:"
+)
+_REPRO_SETUP = "export FIREBASE_API_KEY='<the exposed key>'"
+
+
 # --------------------------------------------------------------------------- #
 # Markdown rendering
 # --------------------------------------------------------------------------- #
@@ -259,6 +266,14 @@ def _render_markdown(result: AssessmentResult) -> str:
     for s in result.affected_services:
         a(f"- {s}")
     a("")
+
+    proofs = [ev for ev in result.evidence if ev.proves]
+    if proofs:
+        a("## Reproduction\n")
+        a(f"{_REPRO_INTRO}\n\n```bash\n{_REPRO_SETUP}\n```\n")
+        for ev in proofs:
+            a(f"### {ev.proves}\n\n```bash\n{ev.curl}\n```\n")
+            a(f"Observed: `HTTP {ev.status_code}`. {ev.note}\n")
 
     a("## Observed Permissions (Privilege Matrix)\n")
     for svc, caps in result.privilege_matrix.items():
@@ -335,6 +350,17 @@ def _render_html(result: AssessmentResult) -> str:
     )
     mitigations = "".join(f"<li>{esc(m)}</li>" for m in result.mitigations)
     affected = "".join(f"<li>{esc(s)}</li>" for s in result.affected_services)
+    repro = "".join(
+        f"<h3>{esc(ev.proves or '')}</h3><pre>{esc(ev.curl or '')}</pre>"
+        f"<p>Observed: <code>HTTP {ev.status_code}</code>. {esc(ev.note or '')}</p>"
+        for ev in result.evidence
+        if ev.proves
+    )
+    if repro:
+        repro = (
+            f"<h2>Reproduction</h2><p>{esc(_REPRO_INTRO)}</p>"
+            f"<pre>{esc(_REPRO_SETUP)}</pre>{repro}"
+        )
     evidence_rows = "".join(
         f"<tr><td>{esc(ev.phase)}</td><td>{esc(ev.description)}</td>"
         f"<td>{esc(ev.method)}</td><td>{esc(str(ev.status_code))}</td></tr>"
@@ -356,6 +382,8 @@ def _render_html(result: AssessmentResult) -> str:
   th, td {{ border: 1px solid #8883; padding:.4rem .6rem; text-align:left; font-size:.92rem; }}
   th {{ background:#8881; }}
   code {{ background:#8882; padding:.1rem .3rem; border-radius:4px; }}
+  pre {{ background:#8882; padding:.6rem .8rem; border-radius:6px; font-size:.85rem;
+         white-space:pre-wrap; overflow-wrap:anywhere; }}
   .card {{ border:1px solid #8883; border-radius:10px; padding:1rem 1.2rem; margin:1rem 0; }}
   .muted {{ opacity:.75; font-size:.85rem; }}
   ul {{ margin:.4rem 0; }}
@@ -375,6 +403,8 @@ def _render_html(result: AssessmentResult) -> str:
 
 <h2>Affected Services</h2>
 <ul>{affected}</ul>
+
+{repro}
 
 <h2>Observed Permissions</h2>
 {matrix_html()}

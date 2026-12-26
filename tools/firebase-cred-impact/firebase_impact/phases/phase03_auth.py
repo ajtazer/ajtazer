@@ -128,6 +128,12 @@ async def _check_email_signup(ctx: PhaseContext) -> tuple[str, str]:
                 "Email/password sign-up appears DISABLED (operation not allowed).",
             )
         if code in _SIGNUP_ON:
+            resp.proves(
+                "Authentication: open email/password sign-up",
+                f"{code} means the provider accepted the sign-up and only then refused "
+                "the one-character password, so no account is created. A disabled "
+                "provider returns OPERATION_NOT_ALLOWED.",
+            )
             return (
                 "likely-enabled",
                 "Email/password sign-up appears ENABLED (endpoint accepted the operation; "
@@ -148,6 +154,10 @@ async def _check_email_signup(ctx: PhaseContext) -> tuple[str, str]:
         description="ACTIVE email/password sign-up (disposable account created)",
     )
     if resp.ok:
+        resp.proves(
+            "Authentication: open email/password sign-up",
+            "An account was created. Re-running this creates it again.",
+        )
         return (
             "ENABLED-CONFIRMED",
             f"Email/password sign-up is ENABLED — created disposable account {email}. "
@@ -181,6 +191,10 @@ async def _check_anonymous(ctx: PhaseContext) -> tuple[str, str]:
         description="ACTIVE anonymous sign-in probe",
     )
     if resp.ok:
+        resp.proves(
+            "Authentication: open anonymous sign-in",
+            "An anonymous account was created. Re-running this creates another one.",
+        )
         return (
             "ENABLED-CONFIRMED",
             "Anonymous authentication is ENABLED — signed in as a new anonymous user. "

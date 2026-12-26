@@ -34,6 +34,9 @@ Nine phases, mapped to the assessment workflow:
 
 ## Safety model
 
+- **Nothing is sent until you confirm you are authorized.** The CLI asks you to
+  type the target host; in scripts, pass `--i-am-authorized` instead. The
+  confirmation is recorded in every report.
 - **Default:** only read-only and metadata probes run. `SELECT` fetches at most
   one row and records **column names only**, never values.
 - **`--write-probes`:** enables *non-destructive* write validation:
@@ -43,6 +46,9 @@ Nine phases, mapped to the assessment workflow:
   - Storage → uploads one uniquely-named temp object and **immediately deletes**
     it; RPCs are probed with an invalid argument signature so the function body
     never executes.
+  - Zero-row writes succeed on the table grant alone, even when RLS would block
+    every real row. A success is therefore reported as **inconclusive**, not as
+    write access. A denial is conclusive.
 - **`--active`:** enables auth actions that can create a *real* user (signup).
   Off by default; use only with explicit authorization.
 - The raw key is **never** written to disk — only a truncated SHA-256
@@ -74,6 +80,9 @@ supabase-assess -u https://YOURREF.supabase.co --write-probes
 # Opt into auth actions that can create a real user (authorized only).
 supabase-assess -u https://YOURREF.supabase.co --write-probes --active
 
+# Run unattended (otherwise a run with no terminal stops before sending anything).
+supabase-assess -u https://YOURREF.supabase.co -k "<leaked-key>" --i-am-authorized
+
 # Run as a module:
 python -m supabase_assessor --url https://YOURREF.supabase.co
 ```
@@ -93,7 +102,9 @@ screenshots/      Placeholder for manual evidence
 
 Each report contains: Executive Summary, Technical Findings, Risk Rating,
 Affected Resources (privilege matrix), Credential Details, Evidence (probe log),
-Attribution Assistance, and Recommended Mitigation.
+Attribution Assistance, and Recommended Mitigation. Findings based on a request
+show the exact `curl` command and its result. The commands read the key from
+`$SUPABASE_KEY`, so a report can be shared without it.
 
 ## Web UI (no install, browser-only)
 
@@ -109,7 +120,8 @@ xdg-open web/index.html        # or: open web/index.html  (macOS)
 python -m http.server -d web 8000   # then visit http://localhost:8000
 ```
 
-Paste the Supabase URL and key and click **Run assessment**. The JWT is decoded
+Paste the Supabase URL and key, tick **I am authorized to assess this project**,
+and click **Run assessment**. The JWT is decoded
 and all read-only phases run **client-side**; results, the privilege matrix, and
 downloadable `raw.json` / `report.md` / `report.html` are produced in the tab.
 The key stays in memory only and is never stored or transmitted anywhere except
@@ -130,7 +142,8 @@ the **equivalent CLI command** so you can run the full Python tool instead.
 3. **Map the surface, safely.** The PostgREST OpenAPI document (Phase 4) lists
    every exposed table/view/RPC without touching `information_schema` or any
    data. Each relation is then probed with a single `SELECT … LIMIT 1` that
-   records **column names only**.
+   records **column names only**. Only a returned row counts as readable: an empty
+   result is what a table protected by RLS gives.
 4. **Classify every outcome** through one shared mapper so `SELECT`, storage,
    and auth results all speak the same vocabulary — that consistency is what
    makes the Phase 7 privilege matrix trustworthy.
@@ -165,7 +178,7 @@ pip install dist/supabase_credential_assessor-1.0.0-py3-none-any.whl
 
 ```bash
 pip install -e ".[dev]"
-pytest                         # offline unit tests (JWT decode + classifier)
+pytest                         # offline; the web UI tests need Node.js
 ruff check supabase_assessor   # lint
 black --check supabase_assessor  # formatting
 mypy supabase_assessor         # type check (advisory)

@@ -69,7 +69,33 @@ def build_findings(assessment: Assessment) -> None:
     findings: list[Finding] = []
 
     # --- Credential class ---
-    if assessment.jwt.key_kind in {"service_role", "secret"}:
+    # The role only matters while the project accepts the key. Anything a
+    # dead-looking key can still reach is reported by its own finding below.
+    expired = bool(assessment.jwt.is_expired)
+    codes = [p.status_code for p in assessment.probes if p.status_code]
+    accepted = any(200 <= code < 300 for code in codes)
+    if not accepted and (expired or 401 in codes):
+        findings.append(
+            Finding(
+                title=(
+                    "Leaked key is expired"
+                    if expired
+                    else "Leaked key is refused by the project"
+                ),
+                severity=Severity.INFO,
+                description=(
+                    "The key's exp claim is in the past and no request made with it "
+                    "succeeded."
+                    if expired
+                    else "The project answered HTTP 401 and no request made with the "
+                    "key succeeded, so it has most likely been revoked or rotated."
+                ),
+                affected=[assessment.supabase_url],
+                recommendation="No live access; still rotate as hygiene.",
+                repro=_repro(assessment, "GET", "rest/v1/"),
+            )
+        )
+    elif assessment.jwt.key_kind in {"service_role", "secret"}:
         findings.append(
             Finding(
                 title="Leaked credential is a privileged service key",
@@ -104,17 +130,6 @@ def build_findings(assessment: Assessment) -> None:
                     "Rotate the key if the exposure is unexpected."
                 ),
                 repro=_repro(assessment, "GET", "rest/v1/"),
-            )
-        )
-
-    if assessment.jwt.is_expired:
-        findings.append(
-            Finding(
-                title="Leaked key is expired",
-                severity=Severity.INFO,
-                description="The key's exp claim is in the past.",
-                affected=[assessment.supabase_url],
-                recommendation="No live access; still rotate as hygiene.",
             )
         )
 

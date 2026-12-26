@@ -58,9 +58,12 @@ class FakeProject:
     uploads: bool = False
     role: str = "anon"
     table: str = "widgets"
+    key_live: bool = True
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         method, path = request.method, request.url.path
+        if not self.key_live:
+            return httpx.Response(401, json={"message": "Invalid API key"})
         if path == "/rest/v1/":
             paths = {**OPENAPI["paths"], f"/{self.table}": {"get": {}, "post": {}}}
             return httpx.Response(200, json={**OPENAPI, "paths": paths})
@@ -300,6 +303,8 @@ def _web_risk(project: FakeProject, write_probes: bool) -> str:
         ({"public_bucket": True}, False, "medium"),
         ({"uploads": True}, True, "high"),
         ({"role": "service_role"}, False, "critical"),
+        ({"role": "service_role", "key_live": False}, False, "info"),
+        ({"key_live": False}, False, "info"),
     ],
     ids=str,
 )

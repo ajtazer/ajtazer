@@ -482,14 +482,19 @@ const SEV_ORDER = { info: 0, low: 1, medium: 2, high: 3, critical: 4 };
 function buildFindings() {
   const f = [];
   const kind = A.jwt.kind;
-  if (kind === "service_role" || kind === "secret")
+  // The role only matters while the project accepts the key (mirrors analysis.py).
+  const codes = A.probes.map((p) => p.status).filter(Boolean);
+  const accepted = codes.some((c) => c >= 200 && c < 300);
+  if (!accepted && (A.jwt.isExpired || codes.includes(401)))
+    f.push({ t: A.jwt.isExpired ? "Leaked key is expired" : "Leaked key is refused by the project", s: "info",
+      d: "No request made with the key succeeded. Still rotate it as hygiene.", a: [A.baseUrl] });
+  else if (kind === "service_role" || kind === "secret")
     f.push({ t: "Leaked credential is a privileged service key", s: "critical",
       d: "Bypasses Row Level Security — full read/write DB, storage and auth admin access.",
       a: [A.baseUrl] });
   else if (kind === "anon" || kind === "publishable")
     f.push({ t: "Leaked credential is an anon/publishable key", s: "medium",
       d: "Designed to be public; safety depends entirely on Row Level Security.", a: [A.baseUrl] });
-  if (A.jwt.isExpired) f.push({ t: "Leaked key is expired", s: "info", d: "exp is in the past.", a: [] });
   const selected = A.resources.filter((r) => (r.kind === "table" || r.kind === "view") && r.select === R.SUCCESS);
   const readable = selected.filter((r) => r.select_row_present);
   if (readable.length) f.push({ t: `${readable.length} relation(s) readable`,

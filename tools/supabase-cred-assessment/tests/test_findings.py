@@ -21,6 +21,7 @@ from supabase_assessor.http_client import Response
 from supabase_assessor.models import (
     AccessResult,
     Assessment,
+    ProbeRecord,
     ResourcePermissions,
     Severity,
 )
@@ -83,6 +84,25 @@ def test_noop_writes_are_not_critical() -> None:
     build_findings(a)
     assert a.overall_risk is not Severity.CRITICAL
     assert not any("accept writes" in f.title for f in a.findings)
+
+
+def test_expired_service_key_is_not_critical() -> None:
+    """Its role says "full access", but the key gives none."""
+    a = Assessment(supabase_url="https://abcdefghijklmnop.supabase.co")
+    a.jwt.key_kind = "service_role"
+    a.jwt.is_expired = True
+    build_findings(a)
+    assert [f.title for f in a.findings] == ["Leaked key is expired"]
+    assert a.overall_risk is Severity.INFO
+
+
+def test_expired_key_that_still_works_keeps_its_rating() -> None:
+    a = Assessment(supabase_url="https://abcdefghijklmnop.supabase.co")
+    a.jwt.key_kind = "service_role"
+    a.jwt.is_expired = True
+    a.add_probe(ProbeRecord("auth", "x", "GET", "u", AccessResult.SUCCESS, 200))
+    build_findings(a)
+    assert a.overall_risk is Severity.CRITICAL
 
 
 # --- Probe layer: how raw responses map onto the matrix cells -------------- #
